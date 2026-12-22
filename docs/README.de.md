@@ -32,6 +32,7 @@ Du lehnst dich zurück, LazyLoop wiederholt. Es ist eine einzelne exe mit rund 2
 | **Von allein laufen** | Wiederholen nach Anzahl, Dauer, bis zu einer Uhrzeit oder endlos. Nach Zeitplan starten und mit dem nächsten Makro weitermachen. |
 | **Nachricht aufs Handy** | Discord oder ntfy meldet, wenn ein Makro endet, festhängt oder sein Fenster verliert, auf Wunsch mit einem Bild vom Fenster. |
 | **Platz machen** | Sobald du Maus oder Tastatur benutzt, macht das Makro Pause. Nach ein paar ruhigen Sekunden geht es weiter. |
+| **Configs sammeln** | Speichere fertige Makros samt Bildern im Tab Configs, lade sie mit einem Klick wieder und gib sie als Datei weiter. |
 
 ## Ein genauerer Blick
 

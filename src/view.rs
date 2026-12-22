@@ -1,6 +1,7 @@
 //! Zeichnen aller Ansichten: Hauptfenster, Inspektor, Dock, Bilder, Protokoll, Einstellungen, Pille.
 
 use crate::app::*;
+use crate::configs::stem;
 use crate::describe;
 use crate::doc::{broken, join_hms, new_track, split_hms};
 use crate::gfx::{Al, C, R};
@@ -37,6 +38,7 @@ mod ic {
     pub const CHART: char = '\u{E9D2}';
     pub const TUNE: char = '\u{E9E9}';
     pub const SEND: char = '\u{E724}';
+    pub const LIBRARY: char = '\u{E8F1}';
 }
 
 /// Montag bis Sonntag, kurz.
@@ -487,7 +489,7 @@ impl App {
     fn look(&self) -> impl PartialEq {
         let d = &self.doc;
         let toast = self.toast.as_ref().map(|t| t.until);
-        let rest = (self.options, self.span, self.autostart);
+        let rest = (self.options, self.span, self.autostart, self.config.clone());
         (d.version, d.cur, d.track, d.sel.clone(), self.view, toast, self.rename, self.pic.clone(), self.reveal, self.settings.clone(), rest)
     }
 
@@ -514,6 +516,7 @@ impl App {
         self.sidebar(ui, side);
         match self.view {
             View::Macro => self.editor(ui, body, dock),
+            View::Configs => self.configs_view(ui, body),
             View::Pics => self.pics_view(ui, body),
             View::Stats => self.stats_view(ui, body),
             View::Log => self.log_view(ui, body),
@@ -632,7 +635,7 @@ impl App {
             _ => {}
         }
 
-        let mut foot = c.cut_bottom(4.0 * 36.0 + 12.0);
+        let mut foot = c.cut_bottom(5.0 * 36.0 + 12.0);
         foot.cut_top(4.0);
         c.cut_top(4.0);
         let n = self.doc.macros.len();
@@ -671,7 +674,12 @@ impl App {
             }
             if resp.right {
                 self.menu_at = i;
-                let items = vec![item(ic::COPY, tr("Duplizieren")), item(ic::EXPORT, tr("Exportieren")), danger(tr("Löschen"))];
+                let items = vec![
+                    item(ic::COPY, tr("Duplizieren")),
+                    item(ic::SAVE, tr("In den Configs speichern")),
+                    item(ic::EXPORT, tr("Exportieren")),
+                    danger(tr("Löschen")),
+                ];
                 ui.open_menu(id("macromenu", 0), ui.mx, ui.my, items);
             }
         }
@@ -687,8 +695,12 @@ impl App {
                 ui.scroll_to(sid, self.doc.cur as f32 * 48.0, 48.0);
                 self.open_view(View::Macro);
             }
-            Some(1) => self.cmds.push(Cmd::Export(self.menu_at)),
-            Some(2) if self.menu_at < self.doc.macros.len() => {
+            Some(1) => {
+                ui.blur();
+                self.save_config(self.menu_at);
+            }
+            Some(2) => self.cmds.push(Cmd::Export(self.menu_at)),
+            Some(3) if self.menu_at < self.doc.macros.len() => {
                 let name = self.doc.macros[self.menu_at].name.clone();
                 self.doc.delete_macro(self.menu_at);
                 self.show(Tone::Info, tf!("„{}“ gelöscht.", name), Some((tr("Rückgängig"), Act::Undo)));
@@ -697,6 +709,7 @@ impl App {
         }
 
         let all = [
+            (View::Configs, ic::LIBRARY, tr("Configs")),
             (View::Pics, ic::IMAGES, tr("Bilder")),
             (View::Stats, ic::CHART, tr("Statistik")),
             (View::Log, ic::HISTORY, tr("Protokoll")),
@@ -2073,6 +2086,7 @@ impl App {
             Act::Undo => self.undo(),
             Act::Settings => self.open_view(View::Settings),
             Act::Log => self.open_view(View::Log),
+            Act::Config(file, data) => self.restore_config(&file, &data),
             Act::Track(tid) => {
                 if let Some(t) = self.doc.mac().tracks.iter().position(|t| t.id == tid) {
                     self.doc.open_track(t);
@@ -2097,6 +2111,175 @@ impl App {
         room.cut_right(8.0);
         self.solid.push(b);
         ui.button(id(name, 0), b, Some(icon), label, Kind::Plain)
+    }
+
+    fn configs_view(&mut self, ui: &mut Ui, mut r: R) {
+        let (text, text2, text3, hover, blue, on) = (ui.t.text, ui.t.text2, ui.t.text3, ui.t.hover, ui.t.blue, ui.t.on_color);
+        let mut room = self.title(ui, &mut r, tr("Configs"));
+        let right = room.right();
+        if self.head_button(ui, &mut room, "confsave", ic::SAVE, tr("Makro speichern")) {
+            // Welches gemeint ist, sieht man hier nicht, deshalb fragt ein Menü.
+            let items = self.doc.macros.iter().map(|m| item('\0', if m.name.trim().is_empty() { tr("Ohne Namen") } else { &m.name })).collect();
+            ui.open_menu(id("confmenu", 0), right - 200.0, room.bottom() + 4.0, items);
+        }
+        if self.head_button(ui, &mut room, "confadd", ic::IMPORT, tr("Hinzufügen##eine Datei")) {
+            self.cmds.push(Cmd::AddConfigs);
+        }
+        if let Some(i) = ui.take_menu(id("confmenu", 0)) {
+            ui.blur();
+            self.save_config(i);
+        }
+        if self.configs.is_empty() {
+            let w = r.w.min(420.0);
+            let x = r.cx() - w / 2.0;
+            let y = r.cy() - 60.0;
+            ui.g.icon(ic::LIBRARY, R::new(x, y, w, 36.0), 30.0, text3);
+            ui.g.text(tr("Noch keine Configs"), R::new(x, y + 48.0, w, 22.0), 15.0, 600, text, Al::C);
+            let body = tr("Speichere ein fertiges Makro samt Bildern oder zieh eine .lazyloop-Datei hierher. So hast du deine Configs immer griffbereit und kannst sie weitergeben.");
+            ui.g.para(body, R::new(x, y + 76.0, w, 80.0), 13.0, 400, text2, Al::C);
+            return;
+        }
+        if self.config.is_some() {
+            let mut p = r.cut_right(INSP_W);
+            r.cut_right(PAD);
+            p.h -= 2.0;
+            self.config_panel(ui, p);
+        }
+        const H: f32 = 64.0;
+        let y0 = scroll(ui, id("configs", 0), r, self.configs.len() as f32 * (H + 8.0) + 4.0);
+        let (mut pick, mut load) = (None, None);
+        for (i, c) in self.configs.iter().enumerate() {
+            let row = R::new(r.x, y0 + i as f32 * (H + 8.0), r.w, H);
+            if row.bottom() < r.y || row.y > r.bottom() {
+                continue;
+            }
+            let resp = ui.hit_round(id("conf", i), row, 16.0);
+            panel(ui, row);
+            if resp.hover {
+                ui.g.fill(row, 16.0, hover);
+            }
+            if self.config.as_ref() == Some(&c.file) {
+                ui.g.stroke(row, 16.0, 2.0, blue);
+            }
+            let look = R::new(row.x + 14.0, row.y + 14.0, 36.0, 36.0);
+            ui.g.fill(look, 10.0, if c.inside.is_some() { blue } else { text3 });
+            ui.g.icon(if c.inside.is_some() { ic::LIBRARY } else { ic::WARNING }, look, 17.0, on);
+            let mut z = row;
+            z.cut_left(62.0);
+            z.cut_right(14.0);
+            let line = match &c.inside {
+                Some((m, pics)) => {
+                    let bw = ui.g.measure(tr("Laden##eine Config"), 13.0, 600) + 32.0;
+                    let b = z.cut_right(bw).center(bw, 32.0);
+                    z.cut_right(12.0);
+                    if ui.button(id("confload", i), b, None, tr("Laden##eine Config"), Kind::Plain) {
+                        load = Some(c.file.clone());
+                    }
+                    let steps = m.tracks.iter().map(|t| t.steps.len()).sum();
+                    let mut s = plural(steps, "Schritt|Schritte");
+                    if !pics.is_empty() {
+                        s += &format!(", {}", plural(pics.len(), "Bild|Bilder"));
+                    }
+                    s
+                }
+                None => tr("Nicht lesbar").into(),
+            };
+            ui.g.text(stem(&c.file), R::new(z.x, row.y + 13.0, z.w, 19.0), 13.0, 600, text, Al::L);
+            ui.g.text(&line, R::new(z.x, row.y + 33.0, z.w, 16.0), 11.0, 400, text2, Al::L);
+            if resp.clicked {
+                pick = Some(c.file.clone());
+            }
+        }
+        ui.scroll_end();
+        if let Some(f) = load {
+            ui.blur();
+            self.load_config(&f);
+        } else if pick.is_some() {
+            ui.blur();
+            self.select_config(pick);
+        }
+    }
+
+    fn config_panel(&mut self, ui: &mut Ui, r: R) {
+        panel(ui, r);
+        let Some(file) = self.config.clone() else { return };
+        let Some(i) = self.configs.iter().position(|c| c.file == file) else { return };
+        let (text2, red) = (ui.t.text2, ui.t.readable(ui.t.red));
+        let clip = R::new(r.x, r.y + 1.0, r.w, r.h - 2.0);
+        let y0 = scroll(ui, id("confpanel", 0), clip, self.conf_h);
+        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: y0 + 16.0, seed: 900_000 + i, hit: 0 };
+        f.label(tr("Name"));
+        let nr = f.row(30.0);
+        let nid = f.id("confname");
+        f.ui.field(nid, nr, &mut self.config_name, tr("Name"));
+        let editing = f.ui.editing();
+
+        let c = &self.configs[i];
+        let part = |a: usize, z: usize| c.day.get(a..z).unwrap_or("");
+        if c.day == stats::today() {
+            f.note(tr("Heute gespeichert."), text2);
+        } else {
+            f.note(&tf!("Gespeichert am {}", lang::day(part(8, 10), part(5, 7))), text2);
+        }
+        let mut known = false;
+        let mut load = false;
+        if let Some((m, pics)) = &c.inside {
+            // Lange Listen kürzen, sonst rutschen die Knöpfe aus dem Bild.
+            let names = |v: Vec<&str>| {
+                let more = v.len().saturating_sub(8);
+                let s = v.iter().take(8).copied().collect::<Vec<_>>().join(", ");
+                if more > 0 { s + &tf!(" und {} weitere", more) } else { s }
+            };
+            f.label(tr("Abläufe"));
+            f.note(&names(m.tracks.iter().map(|t| t.name.as_str()).collect()), text2);
+            if !pics.is_empty() {
+                f.label(tr("Bilder"));
+                f.note(&names(pics.iter().map(|p| bare(p)).collect()), text2);
+            }
+            if let Some(t) = &m.target {
+                f.label(tr("Fenster"));
+                f.note(&target_name(t), text2);
+            }
+            f.rule();
+            known = self.doc.find(&m.id).is_some();
+            f.note(
+                if known {
+                    tr("Dieses Makro steht schon in deiner Liste. Laden ersetzt es durch den gespeicherten Stand.")
+                } else {
+                    tr("Laden legt das Makro samt Bildern in deine Liste.")
+                },
+                text2,
+            );
+            let lr = f.row(32.0);
+            let lid = f.id("confload2");
+            load = f.ui.button(lid, lr, None, tr("Laden##eine Config"), Kind::Primary);
+        } else {
+            f.note(tr("Diese Datei ist beschädigt oder stammt aus einer neueren Version."), red);
+        }
+        let update = known && f.button("confupd", ic::REFRESH, tr("Neuen Stand speichern"));
+        let show = f.button("confshow", ic::FOLDER, tr("Im Ordner zeigen"));
+        let dr = f.row(32.0);
+        let did = f.id("confdel");
+        let del = f.ui.button(did, dr, Some(ic::DELETE), tr("In den Papierkorb"), Kind::Danger);
+        let end = f.y;
+        ui.scroll_end();
+        let h = end - y0 + 4.0;
+        if (h - self.conf_h).abs() > 0.5 {
+            self.conf_h = h;
+            self.again = true;
+        }
+        if !editing && self.config_name != stem(&file) {
+            self.rename_config();
+            self.again = true;
+        } else if load {
+            self.load_config(&file);
+        } else if update {
+            self.update_config();
+        } else if show {
+            self.cmds.push(Cmd::Reveal(self.store.config(&file)));
+        } else if del {
+            self.cmds.push(Cmd::TrashConfig(file));
+        }
     }
 
     fn pics_view(&mut self, ui: &mut Ui, mut r: R) {
@@ -2934,7 +3117,7 @@ mod tests {
         assert_eq!(r.a.doc.cur, 1);
         let n = r.a.doc.macros.len();
         r.right(100.0, 162.0);
-        r.menu(2);
+        r.menu(3);
         assert_eq!(r.a.doc.macros.len(), n - 1);
         assert!(r.a.toast.is_some());
         r.ctrl(b'Z');
@@ -3054,6 +3237,33 @@ mod tests {
     }
 
     #[test]
+    fn configs_are_saved_loaded_and_renamed_by_hand() {
+        let mut r = Rig::new();
+        r.click(100.0, 478.0);
+        assert_eq!((r.a.view, r.a.configs.len()), (View::Configs, 0));
+        // Oben rechts speichern, das zweite Makro aus dem Menü
+        r.click(930.0, 31.0);
+        r.menu(1);
+        assert_eq!(r.a.config.as_deref(), Some("Taste wiederholen.lazyloop"));
+        // Rechtsklick in der Liste
+        r.right(100.0, 114.0);
+        r.menu(1);
+        assert_eq!((r.a.configs.len(), r.a.config.as_deref()), (2, Some("Bericht bestätigen.lazyloop")));
+        // Umbenennen im Feld rechts
+        r.click(850.0, 119.0);
+        r.ctrl(b'A');
+        r.typed("Boss");
+        r.key(VK_ENTER);
+        assert_eq!(r.a.config.as_deref(), Some("Boss.lazyloop"));
+        // Die Zeile wählt aus, ihr Knopf lädt.
+        r.click(400.0, 184.0);
+        assert_eq!((r.a.view, r.a.config.as_deref()), (View::Configs, Some("Taste wiederholen.lazyloop")));
+        r.a.doc.delete_macro(1);
+        r.click(660.0, 184.0);
+        assert_eq!((r.a.view, r.a.doc.mac().name.as_str()), (View::Macro, "Taste wiederholen"));
+    }
+
+    #[test]
     fn tabs_show_whole_names_or_icons() {
         let want = [100.0, 100.0, 120.0, 105.0];
         assert_eq!(tab_widths(&want, 0, 500.0), want);
@@ -3075,7 +3285,8 @@ mod tests {
             r.frame();
             r.events(&[Ev::Move(700.0, 300.0), Ev::Wheel(-30.0), Ev::Wheel(30.0)]);
         }
-        for v in [View::Pics, View::Stats, View::Log, View::Settings, View::Macro] {
+        r.a.save_config(0);
+        for v in [View::Configs, View::Pics, View::Stats, View::Log, View::Settings, View::Macro] {
             r.a.open_view(v);
             r.frame();
             r.events(&[Ev::Move(500.0, 300.0), Ev::Wheel(-30.0)]);

@@ -4,6 +4,7 @@
 //! Bearbeitet wird in doc.rs, gezeichnet in view.rs.
 
 use crate::condense;
+use crate::configs::Config;
 use crate::describe;
 use crate::doc::{free_name, Doc};
 use crate::input;
@@ -101,6 +102,12 @@ pub enum Cmd {
     Export(usize),
     ImportMacro,
     ImportPics,
+    /// Dateien zu den Configs legen.
+    AddConfigs,
+    /// Config in den Papierkorb.
+    TrashConfig(String),
+    /// Datei im Explorer zeigen.
+    Reveal(PathBuf),
     /// Bild in den Papierkorb.
     Trash(String),
     /// Probenachricht aufs Handy.
@@ -131,6 +138,8 @@ pub enum Act {
     Settings,
     Log,
     Track(String),
+    /// Vorigen Inhalt einer Config zurückschreiben.
+    Config(String, Vec<u8>),
 }
 
 pub struct Toast {
@@ -160,6 +169,7 @@ pub enum Mode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum View {
     Macro,
+    Configs,
     Pics,
     Stats,
     Log,
@@ -265,6 +275,7 @@ pub struct App {
     pub opts_h: f32,
     pub set_h: f32,
     pub stats_h: f32,
+    pub conf_h: f32,
     /// Adresse fürs Handy, solange sie eingetippt wird, und die zuletzt abgelehnte.
     pub phone_draft: String,
     pub phone_bad: String,
@@ -284,6 +295,10 @@ pub struct App {
     pub pics: Vec<String>,
     pub pic: Option<String>,
     pub pic_name: String,
+    pub configs: Vec<Config>,
+    /// Gewählte Config und ihr Name, solange er bearbeitet wird.
+    pub config: Option<String>,
+    pub config_name: String,
     pub log_lines: Vec<String>,
     pub log_at: Option<Instant>,
     pub settings_dirty: bool,
@@ -395,7 +410,7 @@ pub fn bare(file: &str) -> &str {
 }
 
 /// Macht aus einer Eingabe einen gültigen Dateinamen ohne Endung.
-fn clean_name(s: &str) -> Option<String> {
+pub fn clean_name(s: &str) -> Option<String> {
     let s: String = s.chars().filter(|c| !c.is_control() && !"<>:\"/\\|?*".contains(*c)).take(60).collect();
     let s = s.trim().trim_end_matches(['.', ' ']);
     let s = s.strip_suffix(".png").unwrap_or(s).trim();
@@ -451,6 +466,7 @@ impl App {
             opts_h: 0.0,
             set_h: 0.0,
             stats_h: 0.0,
+            conf_h: 0.0,
             phone_draft: String::new(),
             phone_bad: String::new(),
             options: false,
@@ -464,6 +480,9 @@ impl App {
             pics: vec![],
             pic: None,
             pic_name: String::new(),
+            configs: vec![],
+            config: None,
+            config_name: String::new(),
             log_lines: vec![],
             log_at: None,
             settings_dirty: false,
@@ -490,6 +509,7 @@ impl App {
         self.rename = None;
         match v {
             View::Pics => self.refresh_pics(),
+            View::Configs => self.refresh_configs(),
             View::Log => self.log_at = None,
             _ => {}
         }
@@ -1326,25 +1346,31 @@ impl App {
 
     // Dateien
 
-    /// Liest eine .lazyloop-Datei ein und öffnet das Makro. Liefert seine Id.
-    pub fn import_macro(&mut self, path: &Path) -> Option<String> {
+    /// Liest eine .lazyloop-Datei ein und öffnet das Makro. Liefert Id, Namen und einen Hinweis zur Taste.
+    pub fn bring(&mut self, path: &Path) -> std::io::Result<(String, String, String)> {
         // Erst sichern: Der Import schreibt direkt in die Ablage.
         self.flush();
-        match self.store.import(path) {
-            Ok(mut m) => {
-                let id = m.id.clone();
-                let mut note = String::new();
-                if let Some(vk) = m.hotkey {
-                    if self.key_owner(vk, &Hot::Macro(id.clone())).is_some() {
-                        m.hotkey = None;
-                        note = tf!(" {} war schon vergeben, es hat deshalb keine eigene Taste.", vk_name(vk));
-                    }
-                }
-                let name = m.name.clone();
-                self.doc.import(m);
-                self.refresh_pics();
-                self.sizes.clear();
-                self.view = View::Macro;
+        let mut m = self.store.import(path)?;
+        let id = m.id.clone();
+        let mut note = String::new();
+        if let Some(vk) = m.hotkey {
+            if self.key_owner(vk, &Hot::Macro(id.clone())).is_some() {
+                m.hotkey = None;
+                note = tf!(" {} war schon vergeben, es hat deshalb keine eigene Taste.", vk_name(vk));
+            }
+        }
+        let name = m.name.clone();
+        self.doc.import(m);
+        self.refresh_pics();
+        self.sizes.clear();
+        self.view = View::Macro;
+        Ok((id, name, note))
+    }
+
+    /// Wie `bring`, mit Meldung. Liefert die Id.
+    pub fn import_macro(&mut self, path: &Path) -> Option<String> {
+        match self.bring(path) {
+            Ok((id, name, note)) => {
                 self.log.line(&tf!("Importiert: {}", name));
                 self.say(Tone::Good, tf!("„{}“ ist importiert.{}", name, note));
                 Some(id)
@@ -1379,8 +1405,12 @@ impl App {
         if macros.is_empty() && pics.is_empty() && !rest.is_empty() {
             self.say(Tone::Info, tr("Hierher passen Makros (.lazyloop) und Bilder (.png)."));
         }
-        for m in &macros {
-            self.import_macro(m);
+        if self.view == View::Configs {
+            self.add_configs(&macros);
+        } else {
+            for m in &macros {
+                self.import_macro(m);
+            }
         }
         if !pics.is_empty() {
             self.import_pics(&pics);
@@ -1682,6 +1712,14 @@ impl App {
                 a.open_view(View::Pics);
                 a.select_pic(Some(format!("{}.png", word("Weiter-Knopf"))));
             }),
+            ("configs", |a| {
+                for i in [2, 1, 0] {
+                    a.save_config(i);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                a.toast = None;
+            }),
+            ("configs-leer", |a| a.open_view(View::Configs)),
             ("protokoll", |a| {
                 a.log = Log::new(&a.store.root);
                 a.log.line(&tf!("Start: {} ({}{})", word("Bericht bestätigen"), tr("endlos"), tr(", 1 Nebenablauf")));
@@ -1753,6 +1791,9 @@ impl App {
         for dark in [true, false] {
             for (name, set) in scenes.iter().filter(|s| only.is_empty() || only.split(',').any(|o| o == s.0)) {
                 let mut a = App::demo_in(&data);
+                for e in std::fs::read_dir(a.store.configs()).into_iter().flatten().flatten() {
+                    let _ = std::fs::remove_file(e.path());
+                }
                 for (n, f) in &pics {
                     let _ = f.save_png(&a.store.image(n));
                 }

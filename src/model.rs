@@ -601,6 +601,10 @@ struct Bundle {
     bilder: std::collections::BTreeMap<String, String>,
 }
 
+fn invalid(s: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, s.to_string())
+}
+
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub fn b64_encode(d: &[u8]) -> String {
@@ -663,17 +667,27 @@ impl Store {
         self.write(to.to_path_buf(), &data)
     }
 
-    /// Liest eine .lazyloop-Datei. Vorhandene andere Bilder werden nie überschrieben,
-    /// ein Makro mit gleicher Id wird ersetzt.
-    pub fn import(&self, from: &Path) -> std::io::Result<Macro> {
-        let bad = |s: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, s.to_string());
+    fn unpack(&self, from: &Path) -> std::io::Result<Bundle> {
         let mut b: Bundle = serde_json::from_slice(&std::fs::read(from)?).map_err(std::io::Error::other)?;
         if b.format != 1 || b.makro.tracks.is_empty() {
-            return Err(bad(tr("Diese Datei stammt aus einer neueren Version oder ist leer.")));
+            return Err(invalid(tr("Diese Datei stammt aus einer neueren Version oder ist leer.")));
         }
         if b.makro.id.is_empty() || !b.makro.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             b.makro.id = new_id();
         }
+        Ok(b)
+    }
+
+    /// Makro und Bildnamen aus einer .lazyloop-Datei, ohne etwas abzulegen.
+    pub fn peek(&self, from: &Path) -> std::io::Result<(Macro, Vec<String>)> {
+        self.unpack(from).map(|b| (b.makro, b.bilder.into_keys().collect()))
+    }
+
+    /// Liest eine .lazyloop-Datei. Vorhandene andere Bilder werden nie überschrieben,
+    /// ein Makro mit gleicher Id wird ersetzt.
+    pub fn import(&self, from: &Path) -> std::io::Result<Macro> {
+        let bad = invalid;
+        let mut b = self.unpack(from)?;
         let mut names = std::collections::BTreeMap::new();
         for (name, data) in &b.bilder {
             let data = b64_decode(data).ok_or_else(|| bad(tr("Ein Bild in der Datei ist beschädigt.")))?;
@@ -700,6 +714,7 @@ impl Store {
         let s = Store { root: root.to_path_buf() };
         let _ = std::fs::create_dir_all(s.macros());
         let _ = std::fs::create_dir_all(s.images());
+        let _ = std::fs::create_dir_all(s.configs());
         s
     }
 
@@ -711,6 +726,12 @@ impl Store {
     }
     pub fn image(&self, file: &str) -> PathBuf {
         self.images().join(file)
+    }
+    pub fn configs(&self) -> PathBuf {
+        self.root.join("configs")
+    }
+    pub fn config(&self, file: &str) -> PathBuf {
+        self.configs().join(file)
     }
 
     pub fn load_all(&self) -> Vec<Macro> {

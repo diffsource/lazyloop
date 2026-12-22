@@ -32,6 +32,7 @@ You lean back, LazyLoop does the repeating. It is a single exe of about 2.5 MB, 
 | **Run on its own** | Repeat by count, duration, until a time or endlessly. Start on a schedule and continue with the next macro. |
 | **Message your phone** | Discord or ntfy tells you when a macro ends, gets stuck or loses its window, with a picture of the window if you like. |
 | **Make room for you** | Touch the mouse or keyboard and the macro pauses. It continues after a few seconds of quiet. |
+| **Keep your configs** | Save finished macros with their images in the Configs tab, load them again with one click and share them as a file. |
 
 ## A closer look
 

@@ -32,6 +32,7 @@ Détendez-vous, LazyLoop se charge de répéter. C’est un seul fichier exe d�
 | **Tourner toute seule** | Répétez selon un nombre, une durée, jusqu’à une heure ou sans fin. Lancez selon un planning et enchaînez avec la macro suivante. |
 | **Prévenir votre téléphone** | Discord ou ntfy vous avertit quand une macro se termine, se bloque ou perd sa fenêtre, avec une image de la fenêtre si vous le souhaitez. |
 | **Vous laisser la place** | Dès que vous touchez la souris ou le clavier, la macro se met en pause. Elle reprend après quelques secondes de calme. |
+| **Garder ses configs** | Enregistrez les macros terminées avec leurs images dans l’onglet Configs, rechargez-les en un clic et partagez-les sous forme de fichier. |
 
 ## Vu de plus près
 

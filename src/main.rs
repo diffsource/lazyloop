@@ -10,6 +10,7 @@ mod lang;
 
 mod app;
 mod condense;
+mod configs;
 mod crew;
 mod describe;
 mod doc;
@@ -1259,6 +1260,21 @@ fn run(h: HWND, c: Cmd) {
             let Some(path) = with(|w| w.app.store.image(&file)) else { return };
             let ok = modal(|| to_trash(h, &path)) && !path.exists();
             with(|w| w.app.trashed(&file, ok));
+        }
+        Cmd::AddConfigs => {
+            let list = modal(|| ask_open(h, tr("Configs hinzufügen"), tr("LazyLoop-Makro"), "*.lazyloop", true));
+            with(|w| w.app.add_configs(&list));
+        }
+        Cmd::TrashConfig(file) => {
+            let Some(path) = with(|w| w.app.store.config(&file)) else { return };
+            let ok = modal(|| to_trash(h, &path)) && !path.exists();
+            with(|w| w.app.config_trashed(&file, ok));
+        }
+        Cmd::Reveal(path) => {
+            let args = HSTRING::from(format!("/select,\"{}\"", path.display()));
+            unsafe {
+                ShellExecuteW(h, w!("open"), w!("explorer.exe"), &args, None, SW_SHOWNORMAL);
+            }
         }
         Cmd::PhoneTest => {
             let to = h.0 as isize;

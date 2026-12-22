@@ -32,6 +32,7 @@ Tú te relajas y LazyLoop repite. Es un solo exe de unos 2,5 MB, escrito en Rust
 | **Funcionar sola** | Repite por número, duración, hasta una hora o sin fin. Empieza según un horario y continúa con la siguiente macro. |
 | **Avisar a tu teléfono** | Discord o ntfy te avisa cuando una macro termina, se atasca o pierde su ventana, con una imagen de la ventana si quieres. |
 | **Dejarte sitio** | En cuanto usas el ratón o el teclado, la macro se pausa. Continúa tras unos segundos de calma. |
+| **Guardar tus configs** | Guarda macros terminadas con sus imágenes en la pestaña Configs, vuelve a cargarlas con un clic y compártelas como archivo. |
 
 ## Más de cerca
 
