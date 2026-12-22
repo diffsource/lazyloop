@@ -1,9 +1,10 @@
 [package]
-name = "nochmal"
+name = "lazyloop"
 version = "1.0.0"
 edition = "2021"
 description = "Lightweight macro recorder for Windows with image recognition"
-repository = "https://github.com/diffsource/nochmal"
+license = "MIT"
+repository = "https://github.com/diffsource/lazyloop"
 keywords = ["macro-recorder", "automation", "image-recognition", "windows"]
 
 [dependencies]

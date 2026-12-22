@@ -274,7 +274,7 @@ pub struct App {
     /// Gewählter Zeitraum der Statistik.
     pub span: usize,
     pub stats_dirty: bool,
-    /// Startet Nochmal mit Windows?
+    /// Startet LazyLoop mit Windows?
     pub autostart: bool,
     /// Eine Probenachricht ist unterwegs.
     pub testing: bool,
@@ -1319,14 +1319,14 @@ impl App {
         match (good, bad) {
             (0, 0) => {}
             (_, 0) => self.say(Tone::Good, tf!("{} importiert.", plural(good, "Bild|Bilder"))),
-            (0, _) => self.say(Tone::Bad, tr("Das hat nicht geklappt. Nochmal kann nur PNG-Dateien lesen.")),
+            (0, _) => self.say(Tone::Bad, tr("Das hat nicht geklappt. LazyLoop kann nur PNG-Dateien lesen.")),
             _ => self.say(Tone::Info, tf!("{} importiert, {} nicht lesbar.", plural(good, "Bild|Bilder"), bad)),
         }
     }
 
     // Dateien
 
-    /// Liest eine .nochmal-Datei ein und öffnet das Makro. Liefert seine Id.
+    /// Liest eine .lazyloop-Datei ein und öffnet das Makro. Liefert seine Id.
     pub fn import_macro(&mut self, path: &Path) -> Option<String> {
         // Erst sichern: Der Import schreibt direkt in die Ablage.
         self.flush();
@@ -1368,16 +1368,16 @@ impl App {
     /// Vorschlag für den Dateinamen beim Export.
     pub fn export_name(&self, i: usize) -> String {
         let name = self.doc.macros.get(i).and_then(|m| clean_name(&m.name)).unwrap_or_else(|| tr("Makro").into());
-        format!("{name}.nochmal")
+        format!("{name}.lazyloop")
     }
 
     /// Auf das Fenster gezogene Dateien.
     pub fn dropped(&mut self, paths: Vec<PathBuf>) {
         let is = |p: &PathBuf, ext: &str| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
-        let (macros, rest): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| is(p, "nochmal"));
+        let (macros, rest): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| is(p, "lazyloop"));
         let (pics, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| is(p, "png"));
         if macros.is_empty() && pics.is_empty() && !rest.is_empty() {
-            self.say(Tone::Info, tr("Hierher passen Makros (.nochmal) und Bilder (.png)."));
+            self.say(Tone::Info, tr("Hierher passen Makros (.lazyloop) und Bilder (.png)."));
         }
         for m in &macros {
             self.import_macro(m);
@@ -1411,7 +1411,7 @@ fn key_step(c: char) -> Step {
 pub struct Order {
     pub import: Vec<PathBuf>,
     pub start: Option<String>,
-    /// Kein Fenster zeigen, nur das Symbol neben der Uhr. So startet Nochmal mit Windows.
+    /// Kein Fenster zeigen, nur das Symbol neben der Uhr. So startet LazyLoop mit Windows.
     pub quiet: bool,
 }
 
@@ -1425,7 +1425,7 @@ impl Order {
                 "--import" => o.import.extend(it.next().map(PathBuf::from)),
                 "--start" => o.start = it.next(),
                 "--tray" => o.quiet = true,
-                _ if a.to_lowercase().ends_with(".nochmal") => o.import.push(a.into()),
+                _ if a.to_lowercase().ends_with(".lazyloop") => o.import.push(a.into()),
                 _ => {}
             }
         }
@@ -1495,7 +1495,7 @@ fn word(de: &'static str) -> &'static str {
 impl App {
     /// Beispielmakro für Bilder und Tests. Schreibt nur in den Ordner für temporäre Dateien.
     pub fn demo() -> App {
-        App::demo_in(&std::env::temp_dir().join("nochmal-demo"))
+        App::demo_in(&std::env::temp_dir().join("lazyloop-demo"))
     }
 
     pub fn demo_in(dir: &Path) -> App {
@@ -1748,7 +1748,7 @@ impl App {
         let mut out = vec![];
         let scale = 1.5;
         // Eigener Ordner je Sprache, damit mehrere Läufe sich nicht stören.
-        let data = std::env::temp_dir().join(format!("nochmal-{:?}", crate::lang::now()).to_lowercase());
+        let data = std::env::temp_dir().join(format!("lazyloop-{:?}", crate::lang::now()).to_lowercase());
         let pics = App::demo_pics()?;
         for dark in [true, false] {
             for (name, set) in scenes.iter().filter(|s| only.is_empty() || only.split(',').any(|o| o == s.0)) {
@@ -1798,7 +1798,7 @@ mod tests {
     use super::*;
 
     fn temp() -> (App, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("nochmal-app-{}", new_id()));
+        let dir = std::env::temp_dir().join(format!("lazyloop-app-{}", new_id()));
         (App::new(Store::at(&dir)), dir)
     }
 
@@ -1925,12 +1925,12 @@ mod tests {
         let (mut a, dir) = temp();
         a.picked_rect(Pick::NewImage, Area { x: 0, y: 0, w: 20, h: 20 }, &frame(20, 20));
         a.doc.change(0, |m| (m.name, m.hotkey) = ("Eins".into(), Some(0x78)));
-        let file = dir.join("x.nochmal");
+        let file = dir.join("x.lazyloop");
         a.export_macro(0, &file);
         let (mut b, dir2) = temp();
         b.dropped(vec![file.clone(), dir.join("x.txt")]);
         assert_eq!((b.doc.macros.len(), b.doc.mac().name.as_str(), b.doc.mac().hotkey), (1, "Eins", None));
-        assert!(b.import_macro(&dir.join("fehlt.nochmal")).is_none());
+        assert!(b.import_macro(&dir.join("fehlt.lazyloop")).is_none());
         b.flush();
         assert_eq!(b.store.load_all(), b.doc.macros);
         std::fs::remove_dir_all(dir).unwrap();
@@ -1955,10 +1955,10 @@ mod tests {
 
     #[test]
     fn command_line_round_trip() {
-        let o = Order::parse(["--import", r"C:\Ä b\x.nochmal", "--start", "Mein Makro"].map(String::from));
+        let o = Order::parse(["--import", r"C:\Ä b\x.lazyloop", "--start", "Mein Makro"].map(String::from));
         assert_eq!((o.import.len(), o.start.as_deref()), (1, Some("Mein Makro")));
         assert_eq!(Order::decode(&o.encode()), o);
-        let o = Order::parse(["y.NOCHMAL".to_string(), "--egal".into(), "--start".into()]);
+        let o = Order::parse(["y.LAZYLOOP".to_string(), "--egal".into(), "--start".into()]);
         assert!(o.import[0].is_absolute() && o.start.is_none());
         assert_eq!(Order::parse([]), Order::default());
         let o = Order::parse(["--tray".to_string()]);
@@ -2035,18 +2035,18 @@ mod tests {
     }
 
     /// Schreibt die Bilder zur Sichtprüfung: cargo test -- --ignored bilder
-    /// NOCHMAL_LANG=ru zeigt sie auf Russisch und nennt Texte, die nicht ganz zu sehen sind.
-    /// NOCHMAL_ONLY=haupt,bild wählt aus, NOCHMAL_SKIN=ocean färbt um, NOCHMAL_MARGIN=40 legt sie auf einen Hintergrund.
+    /// LAZYLOOP_LANG=ru zeigt sie auf Russisch und nennt Texte, die nicht ganz zu sehen sind.
+    /// LAZYLOOP_ONLY=haupt,bild wählt aus, LAZYLOOP_SKIN=ocean färbt um, LAZYLOOP_MARGIN=40 legt sie auf einen Hintergrund.
     #[test]
     #[ignore]
     fn bilder() {
         let var = |k: &str| std::env::var(k).unwrap_or_default();
-        let dir = std::env::var_os("NOCHMAL_SHOTS").map_or_else(|| std::env::temp_dir().join("nochmal-bilder"), PathBuf::from);
-        let lang = crate::lang::ALL.iter().map(|l| l.0).find(|l| format!("{l:?}").eq_ignore_ascii_case(&var("NOCHMAL_LANG")));
+        let dir = std::env::var_os("LAZYLOOP_SHOTS").map_or_else(|| std::env::temp_dir().join("lazyloop-bilder"), PathBuf::from);
+        let lang = crate::lang::ALL.iter().map(|l| l.0).find(|l| format!("{l:?}").eq_ignore_ascii_case(&var("LAZYLOOP_LANG")));
         crate::lang::set(lang.or(Some(crate::lang::Lang::De)));
-        let skin = Skin::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(&var("NOCHMAL_SKIN"))).unwrap_or_default();
-        let margin = var("NOCHMAL_MARGIN").parse().unwrap_or(0.0);
-        for p in App::shots(&dir, &var("NOCHMAL_ONLY"), (skin, Accent::Auto), margin).unwrap() {
+        let skin = Skin::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(&var("LAZYLOOP_SKIN"))).unwrap_or_default();
+        let margin = var("LAZYLOOP_MARGIN").parse().unwrap_or(0.0);
+        for p in App::shots(&dir, &var("LAZYLOOP_ONLY"), (skin, Accent::Auto), margin).unwrap() {
             println!("{}", p.display());
         }
         for s in crate::gfx::CUT.lock().unwrap().iter() {

@@ -153,26 +153,26 @@ fn compose(to: &Address, text: &str, photo: Option<&[u8]>) -> (PCWSTR, String, V
     match (to.discord, photo) {
         (true, None) => (w!("POST"), "Content-Type: application/json\r\n".into(), json(&short)),
         (true, Some(p)) => {
-            const LINE: &str = "nochmal-7d1f0c5a9b";
+            const LINE: &str = "lazyloop-7d1f0c5a9b";
             let mut b = format!("--{LINE}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n").into_bytes();
             b.extend(json(&short));
-            b.extend(format!("\r\n--{LINE}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"nochmal.png\"\r\nContent-Type: image/png\r\n\r\n").bytes());
+            b.extend(format!("\r\n--{LINE}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"lazyloop.png\"\r\nContent-Type: image/png\r\n\r\n").bytes());
             b.extend(p);
             b.extend(format!("\r\n--{LINE}--\r\n").bytes());
             (w!("POST"), format!("Content-Type: multipart/form-data; boundary={LINE}\r\n"), b)
         }
-        (false, None) => (w!("POST"), "Title: Nochmal\r\nContent-Type: text/plain; charset=utf-8\r\n".into(), short.into_bytes()),
+        (false, None) => (w!("POST"), "Title: LazyLoop\r\nContent-Type: text/plain; charset=utf-8\r\n".into(), short.into_bytes()),
         // Der Inhalt ist hier das Foto, der Text steht kodiert in einer Kopfzeile.
         (false, Some(p)) => {
             let word = b64_encode(short.chars().take(600).collect::<String>().as_bytes());
-            (w!("PUT"), format!("Title: Nochmal\r\nFilename: nochmal.png\r\nMessage: =?UTF-8?B?{word}?=\r\n"), p.to_vec())
+            (w!("PUT"), format!("Title: LazyLoop\r\nFilename: lazyloop.png\r\nMessage: =?UTF-8?B?{word}?=\r\n"), p.to_vec())
         }
     }
 }
 
 fn json(text: &str) -> Vec<u8> {
     // Ohne Erwähnungen: Ein Makroname wie "@everyone" soll niemanden wecken.
-    serde_json::json!({ "username": "Nochmal", "content": text, "allowed_mentions": { "parse": [] } }).to_string().into_bytes()
+    serde_json::json!({ "username": "LazyLoop", "content": text, "allowed_mentions": { "parse": [] } }).to_string().into_bytes()
 }
 
 struct Handle(*mut c_void);
@@ -193,7 +193,7 @@ fn request(to: &Address, verb: PCWSTR, head: &str, body: &[u8]) -> Result<u32, (
     let (host, path) = (HSTRING::from(&to.host), HSTRING::from(&to.path));
     let head: Vec<u16> = head.encode_utf16().collect();
     unsafe {
-        let s = open(WinHttpOpen(w!("Nochmal"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
+        let s = open(WinHttpOpen(w!("LazyLoop"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
         WinHttpSetTimeouts(s.0, 10_000, 10_000, 30_000, 30_000).map_err(|_| ())?;
         let c = open(WinHttpConnect(s.0, &host, to.port, 0))?;
         let flags = if to.tls { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };

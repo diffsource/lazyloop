@@ -181,7 +181,7 @@ pub fn resize(t: &Target, w: i32, h: i32) -> bool {
         if IsHungAppWindow(win).as_bool() {
             return false;
         }
-        // Alles ohne zu warten: Hängt das Programm, soll nicht auch noch Nochmal stehen.
+        // Alles ohne zu warten: Hängt das Programm, soll nicht auch noch LazyLoop stehen.
         if IsZoomed(win).as_bool() {
             let _ = ShowWindowAsync(win, SW_RESTORE);
             for _ in 0..50 {
@@ -234,7 +234,7 @@ fn target(h: HWND) -> Option<Target> {
     (!title.is_empty()).then_some(Target { exe: exe(p)?, title })
 }
 
-/// Sichtbare Programmfenster ohne Nochmal selbst.
+/// Sichtbare Programmfenster ohne LazyLoop selbst.
 pub fn list() -> Vec<Target> {
     let mut v: Vec<Target> = vec![];
     for t in windows().into_iter().filter_map(target) {

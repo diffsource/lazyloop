@@ -992,7 +992,7 @@ mod tests {
     fn endurance_without_leaks() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "vision::tests::endurance_run", "--ignored", "--nocapture"])
-            .env("NOCHMAL_TEST_LAPS", "200")
+            .env("LAZYLOOP_TEST_LAPS", "200")
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
@@ -1022,7 +1022,7 @@ mod tests {
                 }
             }
         };
-        let n = std::env::var("NOCHMAL_TEST_LAPS").ok().and_then(|s| s.parse().ok()).unwrap_or(3000);
+        let n = std::env::var("LAZYLOOP_TEST_LAPS").ok().and_then(|s| s.parse().ok()).unwrap_or(3000);
         let t0 = std::time::Instant::now();
         laps(40);
         let start = (gdi(), memory());

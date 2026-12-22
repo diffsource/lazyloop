@@ -2904,7 +2904,7 @@ mod tests {
             let _ = GetProcessHandleCount(p, &mut handles);
             (private_bytes(), GetGuiResources(p, GR_GDIOBJECTS), GetGuiResources(p, GR_USEROBJECTS), handles)
         };
-        let dir = std::env::temp_dir().join(format!("nochmal-gfx-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lazyloop-gfx-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shots: Vec<_> = (0..12)
             .map(|i| {

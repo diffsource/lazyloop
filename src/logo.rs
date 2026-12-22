@@ -110,7 +110,7 @@ mod tests {
     #[test]
     #[ignore]
     fn bogen() {
-        let dir = std::env::var_os("NOCHMAL_SHOTS").map_or_else(std::env::temp_dir, Into::into);
+        let dir = std::env::var_os("LAZYLOOP_SHOTS").map_or_else(std::env::temp_dir, Into::into);
         std::fs::create_dir_all(&dir).unwrap();
         let (w, h) = (1180.0, 640.0);
         let mut g = Gfx::offscreen(w as u32, h as u32, 1.0).unwrap();
@@ -191,7 +191,7 @@ mod tests {
         out
     }
 
-    /// Schreibt assets\nochmal.ico und assets\logo.png neu: cargo test -- --ignored logo::tests::dateien
+    /// Schreibt assets\lazyloop.ico und assets\logo.png neu: cargo test -- --ignored logo::tests::dateien
     #[test]
     #[ignore]
     fn dateien() {
@@ -214,7 +214,7 @@ mod tests {
             at += data.len() as u32;
         }
         out.extend(all.concat());
-        std::fs::write(dir.join("nochmal.ico"), out).unwrap();
+        std::fs::write(dir.join("lazyloop.ico"), out).unwrap();
         std::fs::write(dir.join("logo.png"), png(512, &straight(&bitmap(512, Sign::App)))).unwrap();
     }
 }

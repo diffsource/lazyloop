@@ -1,6 +1,6 @@
-<p align="center"><img src="../assets/logo.png" width="104" alt="Nochmal 图标"></p>
+<p align="center"><img src="../assets/logo.png" width="104" alt="LazyLoop 图标"></p>
 
-<h1 align="center">Nochmal</h1>
+<h1 align="center">LazyLoop</h1>
 
 <p align="center"><b>一款能看懂屏幕内容的 Windows 11 小型宏录制工具。</b><br>
 录制鼠标和键盘，点击图片，读取数字，并让多个流程同时运行。</p>
@@ -14,16 +14,16 @@
 <b>简体中文</b>
 </p>
 
-![Nochmal 主窗口：已录制的宏、步骤列表，右侧是图片步骤](images/zh/main.jpg)
+![LazyLoop 主窗口：已录制的宏、步骤列表，右侧是图片步骤](images/zh/main.jpg)
 
-*Nochmal* 在德语里是“再来一次”的意思。它只有一个约 2.5 MB 的 exe 文件，用 Rust 编写。无需安装，无需账号，没有遥测。
+你放松休息，LazyLoop 负责重复。它只有一个约 2.5 MB 的 exe 文件，用 Rust 编写。无需安装，无需账号，没有遥测。
 
 ## 功能
 
 | | |
 | --- | --- |
 | **录制与编辑** | 点击、按键、输入的文字、滚动、拖动和视角转动都会变成步骤，可以修改、移动、复制和停用。 |
-| **点击图片** | 在按钮周围画一个框，无论它出现在哪里，Nochmal 都会点击它。也可以一次点击所有匹配，或识别不同大小的图片。 |
+| **点击图片** | 在按钮周围画一个框，无论它出现在哪里，LazyLoop 都会点击它。也可以一次点击所有匹配，或识别不同大小的图片。 |
 | **等待颜色，读取数字** | 当某个点变色，或计数器达到 `500`、`10K`、`2.5M` 时继续执行。 |
 | **条件判断** | 一个步骤同时留意多张图片、多种颜色和多个数字，并启动对应的流程。 |
 | **同时做两件事** | 主流程等待图片时，并行流程每隔几秒按一次键。点击之间互不干扰。 |
@@ -47,7 +47,7 @@
 
 ## 开始使用
 
-1. [编译 Nochmal](#编译)，然后运行 `nochmal.exe`。
+1. 下载 [LazyLoop.exe](https://github.com/diffsource/lazyloop/releases/latest) 并运行，或者[自行编译](#编译)。
 2. 按 **F9**，做一遍需要重复的操作，再按 **F9**。
 3. 按 **F10** 播放，再按 **F10** 停止。
 
@@ -68,23 +68,24 @@
 
 ## 注意事项
 
-- Nochmal 为 **Windows 11** 开发，其他版本未经测试。
-- 读取数字使用 Windows 自带的文字识别。如果缺少该组件，Nochmal 会提示你需要添加什么。
-- 要控制以管理员身份运行的程序，Nochmal 也必须以管理员身份运行。
+- LazyLoop 为 **Windows 11** 开发，其他版本未经测试。
+- exe 没有数字签名。如果 Windows 弹出警告，请选择“更多信息”，再选择“仍要运行”。智能应用控制会完全阻止未签名的程序。
+- 读取数字使用 Windows 自带的文字识别。如果缺少该组件，LazyLoop 会提示你需要添加什么。
+- 要控制以管理员身份运行的程序，LazyLoop 也必须以管理员身份运行。
 - 如果游戏画面截取为黑屏，请把游戏从全屏改为无边框窗口。
 - 有些程序和游戏不允许使用宏，请先查看它们的规则。
 
 ## 你的数据
 
-宏、图片、设置、统计和日志保存在 `%APPDATA%\Nochmal`。如果 exe 旁边有名为 `daten` 的文件夹，Nochmal 就会使用它，这样即可便携使用。除了你自己设置的消息，没有任何数据离开你的电脑。
+宏、图片、设置、统计和日志保存在 `%APPDATA%\LazyLoop`。如果 exe 旁边有名为 `daten` 的文件夹，LazyLoop 就会使用它，这样即可便携使用。除了你自己设置的消息，没有任何数据离开你的电脑。
 
-宏可以连同图片一起导出为 `.nochmal` 文件来分享。下面的命令可以直接启动一个宏：
+宏可以连同图片一起导出为 `.lazyloop` 文件来分享。下面的命令可以直接启动一个宏：
 
 ```powershell
-nochmal.exe --import "我的宏.nochmal" --start "我的宏"
+LazyLoop.exe --import "我的宏.lazyloop" --start "我的宏"
 ```
 
-`--tray` 可以在不显示窗口的情况下启动 Nochmal。
+`--tray` 可以在不显示窗口的情况下启动 LazyLoop。
 
 ## 编译
 
@@ -107,13 +108,17 @@ cargo build --release
 
 ## 参与
 
-发现错误或缺少功能？欢迎[提交 issue](https://github.com/diffsource/nochmal/issues)。
+发现错误或缺少功能？欢迎[提交 issue](https://github.com/diffsource/lazyloop/issues)。
 
 **翻译**位于 [`lang`](../lang)。源代码中的德语文本是键，每个文件对应一种语言。有一项测试会列出缺失的文本。下面的命令会用一种语言绘制所有界面，并指出放不下的文本：
 
 ```powershell
-$env:NOCHMAL_LANG = "zh"; $env:NOCHMAL_SHOTS = "$PWD\target\shots"
+$env:LAZYLOOP_LANG = "zh"; $env:LAZYLOOP_SHOTS = "$PWD\target\shots"
 cargo test -- --ignored --nocapture app::tests::bilder
 ```
 
-如果 Nochmal 对你有帮助，点一颗星可以让更多人找到它。
+如果 LazyLoop 对你有帮助，点一颗星可以让更多人找到它。
+
+## 许可证
+
+[MIT](../LICENSE)。所用库的许可证见 [THIRD-PARTY.txt](../THIRD-PARTY.txt)。

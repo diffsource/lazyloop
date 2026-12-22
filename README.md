@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/logo.png" width="104" alt="Nochmal logo"></p>
+<p align="center"><img src="assets/logo.png" width="104" alt="LazyLoop logo"></p>
 
-<h1 align="center">Nochmal</h1>
+<h1 align="center">LazyLoop</h1>
 
 <p align="center"><b>A small macro recorder for Windows 11 that sees what is on the screen.</b><br>
 Record mouse and keyboard, click on images, read numbers and let several flows run at the same time.</p>
@@ -14,16 +14,16 @@ Record mouse and keyboard, click on images, read numbers and let several flows r
 <a href="docs/README.zh-CN.md">简体中文</a>
 </p>
 
-![Nochmal with a recorded macro, its steps and an image step on the right](docs/images/en/main.jpg)
+![LazyLoop with a recorded macro, its steps and an image step on the right](docs/images/en/main.jpg)
 
-*Nochmal* is German for “once more”. It is a single exe of about 2.5 MB, written in Rust. No installer, no account, no telemetry.
+You lean back, LazyLoop does the repeating. It is a single exe of about 2.5 MB, written in Rust. No installer, no account, no telemetry.
 
 ## What it can do
 
 | | |
 | --- | --- |
 | **Record and edit** | Clicks, keys, typed text, scrolling, dragging and camera turns become steps that you can change, move, copy and switch off. |
-| **Click on images** | Drag a frame around a button and Nochmal clicks it wherever it shows up, also every match at once or in another size. |
+| **Click on images** | Drag a frame around a button and LazyLoop clicks it wherever it shows up, also every match at once or in another size. |
 | **Wait for colors, read numbers** | Continue when a pixel changes its color, or when a counter reaches `500`, `10K` or `2.5M`. |
 | **Decide with If-then** | One step watches several images, colors and numbers at once and starts the flow that fits. |
 | **Do two things at once** | A parallel flow keeps pressing a key every few seconds while the main flow waits for an image. Clicks never get mixed up. |
@@ -47,7 +47,7 @@ While a macro runs, a small pill shows what is happening and moves out of the wa
 
 ## Get started
 
-1. [Build Nochmal](#build) and start `nochmal.exe`.
+1. Download [LazyLoop.exe](https://github.com/diffsource/lazyloop/releases/latest) and start it, or [build it yourself](#build).
 2. Press **F9**, do what should be repeated, press **F9** again.
 3. Press **F10** to play it and **F10** to stop.
 
@@ -68,23 +68,24 @@ You can change the keys in the settings. The settings also switch the language: 
 
 ## Good to know
 
-- Nochmal is made for **Windows 11**. Other versions are not tested.
-- Reading numbers uses the text recognition built into Windows. If it is missing, Nochmal tells you what to add.
-- A program that runs as administrator can only be controlled when Nochmal runs as administrator too.
+- LazyLoop is made for **Windows 11**. Other versions are not tested.
+- The exe is not signed. If Windows warns you, choose *More info*, then *Run anyway*. Smart App Control blocks unsigned programs completely.
+- Reading numbers uses the text recognition built into Windows. If it is missing, LazyLoop tells you what to add.
+- A program that runs as administrator can only be controlled when LazyLoop runs as administrator too.
 - If a game returns a black picture, set it to borderless window instead of full screen.
 - Some programs and games do not allow macros. Check their rules first.
 
 ## Your data
 
-Macros, images, settings, statistics and the log are stored in `%APPDATA%\Nochmal`. If there is a folder called `daten` next to the exe, Nochmal uses that one, which makes it portable. Nothing leaves your PC, except the messages you set up yourself.
+Macros, images, settings, statistics and the log are stored in `%APPDATA%\LazyLoop`. If there is a folder called `daten` next to the exe, LazyLoop uses that one, which makes it portable. Nothing leaves your PC, except the messages you set up yourself.
 
-Export a macro together with its images as a `.nochmal` file to share it. This starts one directly:
+Export a macro together with its images as a `.lazyloop` file to share it. This starts one directly:
 
 ```powershell
-nochmal.exe --import "My macro.nochmal" --start "My macro"
+LazyLoop.exe --import "My macro.lazyloop" --start "My macro"
 ```
 
-`--tray` starts Nochmal without a window.
+`--tray` starts LazyLoop without a window.
 
 ## Build
 
@@ -107,13 +108,17 @@ cargo build --release
 
 ## Help out
 
-Found a mistake or missing something? [Open an issue](https://github.com/diffsource/nochmal/issues).
+Found a mistake or missing something? [Open an issue](https://github.com/diffsource/lazyloop/issues).
 
 **Translations** live in [`lang`](lang). The German texts in the source are the keys, every file maps them to one language. A test lists missing texts, and this draws every view in one language and names texts that do not fit:
 
 ```powershell
-$env:NOCHMAL_LANG = "fr"; $env:NOCHMAL_SHOTS = "$PWD\target\shots"
+$env:LAZYLOOP_LANG = "fr"; $env:LAZYLOOP_SHOTS = "$PWD\target\shots"
 cargo test -- --ignored --nocapture app::tests::bilder
 ```
 
-If Nochmal is useful to you, a star helps others find it.
+If LazyLoop is useful to you, a star helps others find it.
+
+## License
+
+[MIT](LICENSE). The licenses of the libraries used are in [THIRD-PARTY.txt](THIRD-PARTY.txt).

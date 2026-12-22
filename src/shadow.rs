@@ -17,7 +17,7 @@ pub struct Shadow {
 
 impl Shadow {
     pub fn new() -> Result<Shadow> {
-        Ok(Shadow { hwnd: layered_window(w!("NochmalSchatten"), WINDOW_EX_STYLE(0))?, made: None, shown: false })
+        Ok(Shadow { hwnd: layered_window(w!("LazyLoopSchatten"), WINDOW_EX_STYLE(0))?, made: None, shown: false })
     }
 
     pub fn hwnd(&self) -> HWND {
@@ -259,7 +259,7 @@ mod tests {
     /// Fenster, das nie gezeigt wird: Bild setzen, verblassen, falsche Maße ablehnen.
     #[test]
     fn layered_picture_on_hidden_window() {
-        let hwnd = layered_window(w!("NochmalSchattenTest"), WINDOW_EX_STYLE(0)).unwrap();
+        let hwnd = layered_window(w!("LazyLoopSchattenTest"), WINDOW_EX_STYLE(0)).unwrap();
         let px = render(120, 80, 20.0, 1.0);
         let (w, h) = (120 + 2 * margin(1.0), 80 + 2 * margin(1.0));
         assert!(paint_layered(hwnd, 0, 0, w, h, &px, 255));

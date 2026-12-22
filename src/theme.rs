@@ -478,7 +478,7 @@ mod tests {
     #[test]
     #[ignore]
     fn farbwelten() {
-        let dir = std::env::var_os("NOCHMAL_SHOTS").map_or_else(|| std::env::temp_dir().join("nochmal-farbwelten"), Into::into);
+        let dir = std::env::var_os("LAZYLOOP_SHOTS").map_or_else(|| std::env::temp_dir().join("lazyloop-farbwelten"), Into::into);
         std::fs::create_dir_all(&dir).unwrap();
         for skin in Skin::ALL {
             for dark in [true, false] {
@@ -506,7 +506,7 @@ mod tests {
     fn auswahl() {
         use crate::gfx::Al;
         use crate::ui::{Ev, VK_RIGHT, VK_TAB};
-        let dir = std::env::var_os("NOCHMAL_SHOTS").map_or_else(|| std::env::temp_dir().join("nochmal-farbwelten"), Into::into);
+        let dir = std::env::var_os("LAZYLOOP_SHOTS").map_or_else(|| std::env::temp_dir().join("lazyloop-farbwelten"), Into::into);
         std::fs::create_dir_all(&dir).unwrap();
         let skins = ["Glas", "Mitternacht", "Ozean", "Wald", "Abendrot", "Rosé", "Mono", "Kontrast"];
         let accents = ["Automatisch", "Blau", "Violett", "Rosa", "Rot", "Orange", "Gelb", "Grün", "Graphit"];

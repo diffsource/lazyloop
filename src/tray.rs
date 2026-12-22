@@ -43,7 +43,7 @@ pub struct Tray {
 impl Tray {
     pub fn new(hwnd: HWND, msg: u32, dpi: u32) -> Tray {
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16) as u32;
-        Tray { hwnd, msg, size, icons: [None; 3], state: State::Idle, tip: "Nochmal".into(), added: false }
+        Tray { hwnd, msg, size, icons: [None; 3], state: State::Idle, tip: "LazyLoop".into(), added: false }
     }
 
     pub fn added(&self) -> bool {

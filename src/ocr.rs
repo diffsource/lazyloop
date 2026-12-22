@@ -969,14 +969,14 @@ mod tests {
     use super::*;
     use crate::model::Area;
 
-    /// Misst an echten Bildschirmfotos. NOCHMAL_OCR_BILDER ist der Bildordner, NOCHMAL_OCR_LISTE eine
+    /// Misst an echten Bildschirmfotos. LAZYLOOP_OCR_BILDER ist der Bildordner, LAZYLOOP_OCR_LISTE eine
     /// Textdatei mit Zeilen "Gruppe Bild x y w h Sollwert" (Bild ohne .png, "-" für keine Zahl),
-    /// NOCHMAL_OCR_AUSGABE bekommt alle Fassungen zum Nachsehen.
+    /// LAZYLOOP_OCR_AUSGABE bekommt alle Fassungen zum Nachsehen.
     #[test]
     #[ignore = "braucht einen eigenen Bildordner"]
     fn measure_on_screenshots() {
         let var = |n: &str| std::path::PathBuf::from(std::env::var(n).unwrap_or_else(|_| panic!("{n} fehlt")));
-        let (dir, list) = (var("NOCHMAL_OCR_BILDER"), std::fs::read_to_string(var("NOCHMAL_OCR_LISTE")).unwrap());
+        let (dir, list) = (var("LAZYLOOP_OCR_BILDER"), std::fs::read_to_string(var("LAZYLOOP_OCR_LISTE")).unwrap());
         let (mut out, mut slow, mut sum) = (String::new(), Duration::ZERO, Duration::ZERO);
         let (mut good, mut none, mut wrong, mut n) = (0, vec![], vec![], 0u32);
         assert!(available());
@@ -1010,7 +1010,7 @@ mod tests {
         }
         let text = format!("{good} richtig, {} None, {} falsch, {:?} im Mittel, {slow:?} höchstens\nNone: {none:#?}\nFalsch: {wrong:#?}\n", none.len(), wrong.len(), sum / n);
         println!("{text}");
-        std::fs::write(var("NOCHMAL_OCR_AUSGABE"), text + &out).unwrap();
+        std::fs::write(var("LAZYLOOP_OCR_AUSGABE"), text + &out).unwrap();
     }
 
     #[test]
@@ -1326,7 +1326,7 @@ mod tests {
     fn endurance_without_leaks() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "ocr::tests::endurance_run", "--ignored", "--nocapture"])
-            .env("NOCHMAL_TEST_LAPS", "150")
+            .env("LAZYLOOP_TEST_LAPS", "150")
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
@@ -1354,7 +1354,7 @@ mod tests {
         };
         let mut rng = Rng(77);
         let frames: Vec<Frame> = (0..12).map(|_| sample(&mut rng)).map(|(t, s)| paint(&t, s)).collect();
-        let n: usize = std::env::var("NOCHMAL_TEST_LAPS").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
+        let n: usize = std::env::var("LAZYLOOP_TEST_LAPS").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
         let laps = |n: usize| (0..n).for_each(|i| drop(read(&frames[i % frames.len()])));
         println!("vorher {:?}", state());
         // Windows lädt sein Modell und füllt Zwischenspeicher, das zählt nicht.

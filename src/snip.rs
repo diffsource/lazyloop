@@ -379,7 +379,7 @@ fn run_inner(mode: Mode, hint: &str) -> Option<(View, Done)> {
     };
     v.mouse = v.clamp(cx - area.x, cy - area.y);
 
-    let class = w!("NochmalAuswahl");
+    let class = w!("LazyLoopAuswahl");
     let hwnd = unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None).ok()?.into();
         let wc = WNDCLASSW {
@@ -393,7 +393,7 @@ fn run_inner(mode: Mode, hint: &str) -> Option<(View, Done)> {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP,
             class,
-            w!("Nochmal"),
+            w!("LazyLoop"),
             WS_POPUP,
             area.x,
             area.y,
@@ -541,7 +541,7 @@ pub fn flash(a: Area, label: &str) {
             .find(|m| m.r.contains((a.x + a.w / 2) as f32, (a.y + a.h / 2) as f32))
             .map_or(1.0, |m| m.scale);
         let Some((x, y, w, h, px)) = flash_image(a, &label, k) else { return };
-        let Ok(hwnd) = layered_window(w!("NochmalRahmen"), WS_EX_TOPMOST) else { return };
+        let Ok(hwnd) = layered_window(w!("LazyLoopRahmen"), WS_EX_TOPMOST) else { return };
         if paint_layered(hwnd, x, y, w, h, &px, 255) {
             let start = Instant::now();
             let (hold, fade) = (1.25f32, 0.3f32);
@@ -689,10 +689,10 @@ mod tests {
         }
     }
 
-    /// Schreibt Ansichtsbilder, wenn NOCHMAL_BILDER auf einen Ordner zeigt.
+    /// Schreibt Ansichtsbilder, wenn LAZYLOOP_BILDER auf einen Ordner zeigt.
     #[test]
     fn preview_pictures() {
-        let Some(dir) = std::env::var_os("NOCHMAL_BILDER").map(std::path::PathBuf::from) else { return };
+        let Some(dir) = std::env::var_os("LAZYLOOP_BILDER").map(std::path::PathBuf::from) else { return };
         let Ok(desk) = Frame::load_png(&dir.join("schreibtisch.png")) else { return };
         let (w, h) = (desk.w, desk.h);
         let save = |g: &mut Gfx, name: &str| {

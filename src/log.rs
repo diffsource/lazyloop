@@ -27,7 +27,7 @@ impl Log {
     }
 
     fn with_max(root: &Path, max: u64) -> Log {
-        let path = root.join("protokoll").join("nochmal.log");
+        let path = root.join("protokoll").join("lazyloop.log");
         Log(Arc::new(Mutex::new(Inner { path, file: None, size: 0, max, on: true, error: None })))
     }
 
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn rotates_and_reads_back() {
-        let dir = std::env::temp_dir().join(format!("nochmal-log-{}", crate::model::new_id()));
+        let dir = std::env::temp_dir().join(format!("lazyloop-log-{}", crate::model::new_id()));
         let log = Log::with_max(&dir, 400);
         for i in 0..20 {
             log.line(&format!("Zeile {i}\nmit Umbruch"));
@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(t.len(), 5);
         assert!(t[0].ends_with("Zeile 19 mit Umbruch") && t[4].ends_with("Zeile 15 mit Umbruch"), "{t:?}");
         let size = |f: &str| std::fs::metadata(dir.join("protokoll").join(f)).unwrap().len();
-        assert!(size("nochmal.log") <= 400 && size("nochmal.alt") <= 400);
+        assert!(size("lazyloop.log") <= 400 && size("lazyloop.alt") <= 400);
         log.set_on(false);
         log.line("still");
         assert!(!log.tail(1)[0].contains("still"));

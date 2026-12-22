@@ -1,6 +1,6 @@
-<p align="center"><img src="../assets/logo.png" width="104" alt="Logo von Nochmal"></p>
+<p align="center"><img src="../assets/logo.png" width="104" alt="Logo von LazyLoop"></p>
 
-<h1 align="center">Nochmal</h1>
+<h1 align="center">LazyLoop</h1>
 
 <p align="center"><b>Ein kleiner Makro-Rekorder für Windows 11, der sieht, was auf dem Bildschirm ist.</b><br>
 Maus und Tastatur aufnehmen, auf Bilder klicken, Zahlen lesen und mehrere Abläufe gleichzeitig laufen lassen.</p>
@@ -14,16 +14,16 @@ Maus und Tastatur aufnehmen, auf Bilder klicken, Zahlen lesen und mehrere Abläu
 <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-![Nochmal mit einem aufgenommenen Makro, seinen Schritten und einem Bild-Schritt rechts](images/de/main.jpg)
+![LazyLoop mit einem aufgenommenen Makro, seinen Schritten und einem Bild-Schritt rechts](images/de/main.jpg)
 
-Nochmal ist eine einzelne exe mit rund 2,5 MB, geschrieben in Rust. Keine Installation, kein Konto, keine Telemetrie.
+Du lehnst dich zurück, LazyLoop wiederholt. Es ist eine einzelne exe mit rund 2,5 MB, geschrieben in Rust. Keine Installation, kein Konto, keine Telemetrie.
 
 ## Was es kann
 
 | | |
 | --- | --- |
 | **Aufnehmen und ändern** | Klicks, Tasten, getippter Text, Scrollen, Ziehen und Kameradrehungen werden zu Schritten, die du ändern, verschieben, kopieren und ausschalten kannst. |
-| **Auf Bilder klicken** | Zieh einen Rahmen um einen Knopf, und Nochmal klickt ihn an, wo er auch auftaucht. Auf Wunsch alle Treffer auf einmal oder auch in anderer Größe. |
+| **Auf Bilder klicken** | Zieh einen Rahmen um einen Knopf, und LazyLoop klickt ihn an, wo er auch auftaucht. Auf Wunsch alle Treffer auf einmal oder auch in anderer Größe. |
 | **Auf Farben warten, Zahlen lesen** | Weitermachen, wenn ein Punkt die Farbe wechselt oder ein Zähler `500`, `10K` oder `2,5M` erreicht. |
 | **Mit Wenn-dann entscheiden** | Ein Schritt achtet auf mehrere Bilder, Farben und Zahlen zugleich und startet den passenden Ablauf. |
 | **Zwei Dinge gleichzeitig** | Ein Nebenablauf drückt alle paar Sekunden eine Taste, während der Hauptablauf auf ein Bild wartet. Die Klicks kommen sich nie in die Quere. |
@@ -47,7 +47,7 @@ Solange ein Makro läuft, zeigt eine kleine Pille, was gerade passiert, und weic
 
 ## Loslegen
 
-1. [Nochmal bauen](#bauen) und `nochmal.exe` starten.
+1. [LazyLoop.exe](https://github.com/diffsource/lazyloop/releases/latest) herunterladen und starten, oder [selbst bauen](#bauen).
 2. **F9** drücken, vormachen, was sich wiederholen soll, und wieder **F9** drücken.
 3. **F10** spielt ab, noch einmal **F10** stoppt.
 
@@ -68,23 +68,24 @@ Die Tasten lassen sich in den Einstellungen ändern, genauso die Sprache: Englis
 
 ## Gut zu wissen
 
-- Nochmal ist für **Windows 11** gemacht. Andere Versionen sind nicht getestet.
-- Zahlen liest die Texterkennung von Windows. Fehlt sie, sagt Nochmal, was du hinzufügen musst.
-- Ein Programm mit Adminrechten lässt sich nur steuern, wenn auch Nochmal als Administrator läuft.
+- LazyLoop ist für **Windows 11** gemacht. Andere Versionen sind nicht getestet.
+- Die exe ist nicht signiert. Warnt Windows davor, wähl *Weitere Informationen* und dann *Trotzdem ausführen*. Smart App Control blockiert unsignierte Programme ganz.
+- Zahlen liest die Texterkennung von Windows. Fehlt sie, sagt LazyLoop, was du hinzufügen musst.
+- Ein Programm mit Adminrechten lässt sich nur steuern, wenn auch LazyLoop als Administrator läuft.
 - Liefert ein Spiel ein schwarzes Bild, stell es auf randloses Fenster statt Vollbild.
 - Manche Programme und Spiele erlauben keine Makros. Schau vorher in ihre Regeln.
 
 ## Deine Daten
 
-Makros, Bilder, Einstellungen, Statistik und Protokoll liegen in `%APPDATA%\Nochmal`. Gibt es neben der exe einen Ordner `daten`, benutzt Nochmal diesen und ist damit portabel. Nichts verlässt deinen PC, außer den Nachrichten, die du selbst einrichtest.
+Makros, Bilder, Einstellungen, Statistik und Protokoll liegen in `%APPDATA%\LazyLoop`. Gibt es neben der exe einen Ordner `daten`, benutzt LazyLoop diesen und ist damit portabel. Nichts verlässt deinen PC, außer den Nachrichten, die du selbst einrichtest.
 
-Ein Makro lässt sich samt Bildern als `.nochmal`-Datei exportieren und weitergeben. So startet es direkt:
+Ein Makro lässt sich samt Bildern als `.lazyloop`-Datei exportieren und weitergeben. So startet es direkt:
 
 ```powershell
-nochmal.exe --import "Mein Makro.nochmal" --start "Mein Makro"
+LazyLoop.exe --import "Mein Makro.lazyloop" --start "Mein Makro"
 ```
 
-`--tray` startet Nochmal ohne Fenster.
+`--tray` startet LazyLoop ohne Fenster.
 
 ## Bauen
 
@@ -107,13 +108,17 @@ cargo build --release
 
 ## Mitmachen
 
-Einen Fehler gefunden, oder es fehlt etwas? [Schreib ein Issue](https://github.com/diffsource/nochmal/issues).
+Einen Fehler gefunden, oder es fehlt etwas? [Schreib ein Issue](https://github.com/diffsource/lazyloop/issues).
 
 **Übersetzungen** liegen in [`lang`](../lang). Die deutschen Texte im Quelltext sind die Schlüssel, jede Datei ordnet ihnen eine Sprache zu. Ein Test nennt fehlende Texte. Dieser Befehl zeichnet alle Ansichten in einer Sprache und nennt Texte, die nicht passen:
 
 ```powershell
-$env:NOCHMAL_LANG = "fr"; $env:NOCHMAL_SHOTS = "$PWD\target\shots"
+$env:LAZYLOOP_LANG = "fr"; $env:LAZYLOOP_SHOTS = "$PWD\target\shots"
 cargo test -- --ignored --nocapture app::tests::bilder
 ```
 
-Wenn dir Nochmal hilft, lass einen Stern da. So finden es auch andere.
+Wenn dir LazyLoop hilft, lass einen Stern da. So finden es auch andere.
+
+## Lizenz
+
+[MIT](../LICENSE). Die Lizenzen der verwendeten Bibliotheken stehen in [THIRD-PARTY.txt](../THIRD-PARTY.txt).

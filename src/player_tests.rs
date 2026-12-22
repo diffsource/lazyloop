@@ -164,7 +164,7 @@ impl Drop for Lab {
 }
 
 fn lab_with(hook: impl Fn(&Pc, &Call) + Send + Sync + 'static) -> Lab {
-    let store = Store::at(&std::env::temp_dir().join(format!("nochmal-spiel-{}-{}", std::process::id(), new_id())));
+    let store = Store::at(&std::env::temp_dir().join(format!("lazyloop-spiel-{}-{}", std::process::id(), new_id())));
     let mut pics = HashMap::new();
     for (i, n) in ["a.png", "b.png", "c.png"].into_iter().enumerate() {
         let f = pic(i as u64 + 1);

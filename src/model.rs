@@ -459,7 +459,7 @@ pub struct Settings {
     pub sound: bool,
     /// Weiche Übergänge in der Oberfläche.
     pub motion: bool,
-    /// Nochmal startet still neben der Uhr.
+    /// LazyLoop startet still neben der Uhr.
     pub start_hidden: bool,
     pub record_moves: bool,
     pub merge_text: bool,
@@ -472,7 +472,7 @@ pub struct Settings {
     /// Deckkraft des Hintergrunds in Prozent: 0 zeigt das meiste Glas, 100 ist fast deckend.
     pub glass: u8,
     pub overlay: Overlay,
-    /// Schließen lässt Nochmal im Infobereich weiterlaufen.
+    /// Schließen lässt LazyLoop im Infobereich weiterlaufen.
     pub close_to_tray: bool,
     /// Während der Wiedergabe schläft der PC nicht ein und der Bildschirm bleibt an.
     pub keep_awake: bool,
@@ -593,7 +593,7 @@ impl Default for Settings {
     }
 }
 
-/// Ein Makro samt Bildern in einer Datei, zum Sichern und Weitergeben (.nochmal).
+/// Ein Makro samt Bildern in einer Datei, zum Sichern und Weitergeben (.lazyloop).
 #[derive(Serialize, Deserialize)]
 struct Bundle {
     format: u32,
@@ -644,8 +644,8 @@ impl Store {
     pub fn open() -> Self {
         // Portabel: liegt ein Ordner "daten" neben der exe, bleibt alles dort.
         let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("daten"))).filter(|p| p.is_dir());
-        let root = std::env::var_os("NOCHMAL_DIR").map(PathBuf::from).or(beside).unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Nochmal")
+        let root = std::env::var_os("LAZYLOOP_DIR").map(PathBuf::from).or(beside).unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("LazyLoop")
         });
         Self::at(&root)
     }
@@ -663,7 +663,7 @@ impl Store {
         self.write(to.to_path_buf(), &data)
     }
 
-    /// Liest eine .nochmal-Datei. Vorhandene andere Bilder werden nie überschrieben,
+    /// Liest eine .lazyloop-Datei. Vorhandene andere Bilder werden nie überschrieben,
     /// ein Makro mit gleicher Id wird ersetzt.
     pub fn import(&self, from: &Path) -> std::io::Result<Macro> {
         let bad = |s: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, s.to_string());
@@ -776,7 +776,7 @@ mod tests {
 
     #[test]
     fn store_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("nochmal-test-{}", new_id()));
+        let dir = std::env::temp_dir().join(format!("lazyloop-test-{}", new_id()));
         let store = Store::at(&dir);
         let mut m = Macro::new("Test ä");
         let steps = &mut m.tracks[0].steps;
@@ -803,7 +803,7 @@ mod tests {
         assert_eq!(store.load_all(), vec![m.clone()]);
         // Export und Import, auch wenn dort schon ein anderes Bild gleichen Namens liegt.
         std::fs::write(store.image("a.png"), [1u8, 2, 3, 250, 255]).unwrap();
-        let file = dir.join("x.nochmal");
+        let file = dir.join("x.lazyloop");
         store.export(&m, &file).unwrap();
         let other = Store::at(&dir.join("b"));
         std::fs::write(other.image("a.png"), [9u8]).unwrap();

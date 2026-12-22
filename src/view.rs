@@ -855,7 +855,7 @@ impl App {
             let own = Hot::Macro(self.doc.mac().id.clone());
             if self.accept_hotkey(k.vk, &own) {
                 self.doc.change(0, |m| m.hotkey = Some(k.vk));
-                self.say(Tone::Good, tf!("{} startet und stoppt jetzt dieses Makro, auch wenn Nochmal zu ist.", vk_name(k.vk)));
+                self.say(Tone::Good, tf!("{} startet und stoppt jetzt dieses Makro, auch wenn LazyLoop zu ist.", vk_name(k.vk)));
             }
         }
         match ui.take_menu(id("mackeymenu", 0)) {
@@ -1420,7 +1420,7 @@ impl App {
                     }
                     None => {
                         let red = f.ui.t.readable(f.ui.t.red);
-                        f.note(tr("Es fehlt noch die Adresse, an die Nochmal schreiben soll."), red);
+                        f.note(tr("Es fehlt noch die Adresse, an die LazyLoop schreiben soll."), red);
                         if f.button("addr", ic::SETTINGS, tr("In den Einstellungen eintragen")) {
                             self.open_view(View::Settings);
                         }
@@ -1517,7 +1517,7 @@ impl App {
 
         f.rule();
         f.switch("plan", tr("Zeitplan"), &mut m.plan.on);
-        f.note(tr("Startet dieses Makro von allein, solange Nochmal läuft."), text2);
+        f.note(tr("Startet dieses Makro von allein, solange LazyLoop läuft."), text2);
         if m.plan.on {
             f.clock("at", tr("Uhrzeit"), &mut m.plan.minute);
             f.days("day", &mut m.plan.days);
@@ -2381,12 +2381,12 @@ impl App {
         if ui.dropdown(id("setlang", 0), lr, &names, &mut sel) {
             s.lang = sel.checked_sub(1).and_then(|i| lang::ALL.get(i)).map(|l| l.0);
         }
-        p.toggle(ui, "settray", tr("Beim Schließen weiterlaufen"), tr("Nochmal bleibt neben der Uhr und reagiert auf deine Tasten."), &mut s.close_to_tray);
+        p.toggle(ui, "settray", tr("Beim Schließen weiterlaufen"), tr("LazyLoop bleibt neben der Uhr und reagiert auf deine Tasten."), &mut s.close_to_tray);
         let mut auto = self.autostart;
         if p.toggle(ui, "setauto", tr("Mit Windows starten"), tr("Nützlich, wenn du einen Zeitplan benutzt."), &mut auto) {
             self.cmds.push(Cmd::Autostart(auto));
         }
-        p.toggle(ui, "sethide", tr("Ohne Fenster starten"), tr("Nochmal liegt dann nur neben der Uhr."), &mut s.start_hidden);
+        p.toggle(ui, "sethide", tr("Ohne Fenster starten"), tr("LazyLoop liegt dann nur neben der Uhr."), &mut s.start_hidden);
         p.toggle(ui, "setlog", tr("Protokoll führen"), tr("Schreibt mit, was beim Abspielen passiert."), &mut s.log);
         let br = p.line(ui, tr("Ablageordner"), &short_path(&self.store.root), 142.0, 32.0);
         if ui.button(id("setdir", 0), br, Some(ic::FOLDER), tr("Ordner öffnen"), Kind::Plain) {
@@ -2454,7 +2454,7 @@ impl App {
         self.key_line(ui, &mut p, 1, tr("Abspielen und stoppen"), &mut s.play_vk, Hot::Play);
         p.toggle(ui, "setawake", tr("PC wach halten"), tr("Solange ein Makro läuft, bleibt der Bildschirm an."), &mut s.keep_awake);
         let mut v = s.countdown_s as f64;
-        if p.number(ui, "setcount", tr("Vorlauf"), tr("So lange wartet Nochmal vor dem ersten Schritt."), &mut v, 0.0, 60.0, 1.0, tr("s")) {
+        if p.number(ui, "setcount", tr("Vorlauf"), tr("So lange wartet LazyLoop vor dem ersten Schritt."), &mut v, 0.0, 60.0, 1.0, tr("s")) {
             s.countdown_s = v.round().clamp(0.0, 60.0) as u32;
         }
         let mut v = s.click_ms as f64;
@@ -2495,7 +2495,7 @@ impl App {
 
         self.phone_group(ui, &mut p, &mut s.phone);
 
-        let hint = tr("Läuft ein Programm mit Adminrechten, kann Nochmal es nur steuern, wenn du auch Nochmal als Administrator startest.");
+        let hint = tr("Läuft ein Programm mit Adminrechten, kann LazyLoop es nur steuern, wenn du auch LazyLoop als Administrator startest.");
         ui.g.icon(ic::SHIELD, R::new(p.x + 14.0, p.y, 20.0, 18.0), 16.0, orange);
         p.y += ui.g.para(hint, R::new(p.x + 44.0, p.y, p.w - 60.0, 60.0), 12.0, 400, text2, Al::L) + 16.0;
         ui.scroll_end();
@@ -2530,7 +2530,7 @@ impl App {
                     self.say(Tone::Good, tf!("Nachrichten gehen jetzt an {}. Schick dir am besten gleich eine Probe.", name));
                 } else if self.phone_bad != url {
                     self.phone_bad = url;
-                    self.say(Tone::Bad, tr("Damit kann Nochmal nichts anfangen. Die Adresse beginnt mit https:// und kommt aus Discord oder von ntfy."));
+                    self.say(Tone::Bad, tr("Damit kann LazyLoop nichts anfangen. Die Adresse beginnt mit https:// und kommt aus Discord oder von ntfy."));
                 }
             }
             return;
@@ -2732,7 +2732,7 @@ mod tests {
             let g = Gfx::offscreen(WIN_W as u32, WIN_H as u32, 1.0).unwrap();
             let mut ui = Ui::new(g, true);
             ui.motion = false;
-            let mut a = App::demo_in(&std::env::temp_dir().join(format!("nochmal-ui-{}", new_id())));
+            let mut a = App::demo_in(&std::env::temp_dir().join(format!("lazyloop-ui-{}", new_id())));
             a.motion = false;
             a.refresh_pics();
             let mut r = Rig { a, ui, w: WIN_W, h: WIN_H };

@@ -1,4 +1,4 @@
-//! Nochmal: Fenster, globale Tasten, Infobereich und Befehlszeile. Der Zustand liegt in app.rs.
+//! LazyLoop: Fenster, globale Tasten, Infobereich und Befehlszeile. Der Zustand liegt in app.rs.
 //!
 //! Grundregel: Kein Windows-Aufruf, der Nachrichten auslösen kann, solange der Zustand ausgeliehen ist.
 
@@ -71,7 +71,7 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const CLASS: PCWSTR = w!("NochmalFenster");
+const CLASS: PCWSTR = w!("LazyLoopFenster");
 /// Fortschritt der Wiedergabe.
 const WM_PLAYER: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
@@ -297,20 +297,20 @@ fn system_dark() -> bool {
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 
-/// Startet Nochmal mit Windows?
+/// Startet LazyLoop mit Windows?
 fn autostart() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Nochmal"), RRF_RT_REG_SZ, None, None, None) }.is_ok()
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("LazyLoop"), RRF_RT_REG_SZ, None, None, None) }.is_ok()
 }
 
-/// Trägt Nochmal für den Start mit Windows ein oder wieder aus.
+/// Trägt LazyLoop für den Start mit Windows ein oder wieder aus.
 fn set_autostart(on: bool) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let line: Vec<u16> = format!("\"{}\" --tray\0", exe.display()).encode_utf16().collect();
     unsafe {
         if on {
-            RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("Nochmal"), REG_SZ.0, Some(line.as_ptr() as _), line.len() as u32 * 2).is_ok()
+            RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("LazyLoop"), REG_SZ.0, Some(line.as_ptr() as _), line.len() as u32 * 2).is_ok()
         } else {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Nochmal")).is_ok()
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("LazyLoop")).is_ok()
         }
     }
 }
@@ -392,7 +392,7 @@ fn edge_at(x: i32, y: i32, w: i32, h: i32, m: i32) -> Option<u32> {
 fn message(h: HWND, text: &str) {
     if !cfg!(test) {
         unsafe {
-            MessageBoxW(h, &HSTRING::from(text), w!("Nochmal"), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(h, &HSTRING::from(text), w!("LazyLoop"), MB_OK | MB_ICONINFORMATION);
         }
     }
 }
@@ -770,7 +770,7 @@ fn close(h: HWND) {
             ui.g.trim();
         }
         if !note.exists() && std::fs::write(&note, "").is_ok() {
-            w.tray.notify(tr("Nochmal läuft weiter"), tr("Du findest es hier neben der Uhr. Rechtsklick auf das Symbol, um es zu beenden."));
+            w.tray.notify(tr("LazyLoop läuft weiter"), tr("Du findest es hier neben der Uhr. Rechtsklick auf das Symbol, um es zu beenden."));
         }
     });
 }
@@ -795,7 +795,7 @@ fn tell(h: HWND) {
     let hidden = !visible(h);
     with(|w| {
         if let Some(t) = w.app.toast.as_ref().filter(|_| hidden) {
-            w.tray.notify("Nochmal", &t.text);
+            w.tray.notify("LazyLoop", &t.text);
         }
     });
     refresh(h);
@@ -804,10 +804,10 @@ fn tell(h: HWND) {
 fn badge() {
     with(|w| {
         let (state, tip) = match &w.app.mode {
-            Mode::Idle => (State::Idle, "Nochmal".to_string()),
-            Mode::Record { .. } => (State::Record, tr("Nochmal nimmt auf").to_string()),
+            Mode::Idle => (State::Idle, "LazyLoop".to_string()),
+            Mode::Record { .. } => (State::Record, tr("LazyLoop nimmt auf").to_string()),
             Mode::Wait { id, .. } | Mode::Play(Playing { id, .. }) => {
-                (State::Play, tf!("Nochmal spielt „{}“ ab", w.app.doc.find(id).map_or("", |m| m.name.as_str())))
+                (State::Play, tf!("LazyLoop spielt „{}“ ab", w.app.doc.find(id).map_or("", |m| m.name.as_str())))
             }
         };
         w.tray.set(state, &tip);
@@ -864,7 +864,7 @@ fn start_record(h: HWND) {
             with(|w| {
                 w.app.mode = Mode::Idle;
                 w.app.log.line(&tf!("Aufnahme nicht möglich: {}", e));
-                w.app.say(Tone::Bad, tf!("{} Starte Nochmal neu und versuch es noch einmal.", e));
+                w.app.say(Tone::Bad, tf!("{} Starte LazyLoop neu und versuch es noch einmal.", e));
             });
             reshape(h, Shape::Main, Show::Front);
         }
@@ -925,8 +925,9 @@ fn toggle_play(h: HWND, id: Option<String>) {
     }
 }
 
-/// Start von der Befehlszeile. Läuft schon etwas, startet das Gewünschte danach neu.
-fn play_now(h: HWND, id: String) {
+/// Start von der Befehlszeile oder nach Zeitplan. Läuft schon etwas, startet das Gewünschte danach neu.
+/// `quiet`: Ein verstecktes Fenster bleibt auch nach dem Ende versteckt.
+fn play_now(h: HWND, id: String, quiet: bool) {
     if with(|w| matches!(w.app.mode, Mode::Record { .. })) == Some(true) {
         stop_record(h);
     }
@@ -940,7 +941,7 @@ fn play_now(h: HWND, id: String) {
     match idle {
         Some(true) => {
             // Noch nie gezeigt: Nach dem Ende soll das Fenster trotzdem da sein.
-            let back = (stance(h) == Show::Hidden).then_some((Shape::Main, Show::Behind));
+            let back = (!quiet && stance(h) == Show::Hidden).then_some((Shape::Main, Show::Behind));
             start_play(h, Some(id), back, false);
         }
         Some(false) => stop(h),
@@ -1156,7 +1157,7 @@ fn clock(h: HWND) {
         w.tick(from, now)
     });
     if let Some(id) = start.flatten() {
-        play_now(h, id);
+        play_now(h, id, true);
     }
     if !visible(h) {
         // Sonst speichert es erst das nächste Bild.
@@ -1246,7 +1247,7 @@ fn run(h: HWND, c: Cmd) {
             }
         }
         Cmd::ImportMacro => {
-            for p in modal(|| ask_open(h, tr("Makro importieren"), tr("Nochmal-Makro"), "*.nochmal", false)) {
+            for p in modal(|| ask_open(h, tr("Makro importieren"), tr("LazyLoop-Makro"), "*.lazyloop", false)) {
                 with(|w| w.app.import_macro(&p));
             }
         }
@@ -1267,7 +1268,7 @@ fn run(h: HWND, c: Cmd) {
             };
             with(|w| {
                 w.app.testing = true;
-                let text = tr("Das ist eine Probe von Nochmal. Ab jetzt hörst du von deinen Makros.").to_string();
+                let text = tr("Das ist eine Probe von LazyLoop. Ab jetzt hörst du von deinen Makros.").to_string();
                 w.phone.send(Note { url: w.app.settings.phone.url.clone(), text, photo: None, retry: false, done: Some(Box::new(done)) });
             });
         }
@@ -1299,7 +1300,7 @@ fn focus_target(t: &Target) {
     }
 }
 
-/// Blendet Nochmal aus, damit der Bildschirm frei ist, und holt es danach zurück.
+/// Blendet LazyLoop aus, damit der Bildschirm frei ist, und holt es danach zurück.
 /// None: Das gebundene Fenster ist nicht da, die Meldung dazu steht schon.
 fn aside<T>(h: HWND, f: impl FnOnce() -> T) -> Option<T> {
     if with(|w| matches!(w.app.mode, Mode::Idle)) != Some(true) {
@@ -1397,7 +1398,7 @@ fn obey(h: HWND, o: Order) {
         id
     });
     match id.flatten() {
-        Some(id) => play_now(h, id),
+        Some(id) => play_now(h, id, o.quiet),
         None => open_window(h),
     }
 }
@@ -1434,9 +1435,9 @@ fn ask_save(h: HWND, name: &str) -> Option<PathBuf> {
     let ask = || -> Result<IShellItem> {
         unsafe {
             let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-            let kind = HSTRING::from(tr("Nochmal-Makro"));
-            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: w!("*.nochmal") }])?;
-            d.SetDefaultExtension(w!("nochmal"))?;
+            let kind = HSTRING::from(tr("LazyLoop-Makro"));
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: w!("*.lazyloop") }])?;
+            d.SetDefaultExtension(w!("lazyloop"))?;
             d.SetTitle(&HSTRING::from(tr("Makro exportieren")))?;
             d.SetFileName(&HSTRING::from(name))?;
             d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)?;
@@ -1868,7 +1869,7 @@ fn create(home: &RECT) -> Result<HWND> {
         let h = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW,
             CLASS,
-            w!("Nochmal"),
+            w!("LazyLoop"),
             WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU,
             home.left,
             home.top,
@@ -1891,7 +1892,7 @@ fn create(home: &RECT) -> Result<HWND> {
     }
 }
 
-/// Läuft Nochmal schon, bekommt die laufende Instanz den Auftrag.
+/// Läuft LazyLoop schon, bekommt die laufende Instanz den Auftrag.
 fn hand_over(o: &Order) {
     unsafe {
         let mut h = HWND::default();
@@ -1913,7 +1914,7 @@ fn hand_over(o: &Order) {
             SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 5000, Some(&mut answer));
         }
         if answer != 1 {
-            message(HWND::default(), tr("Nochmal läuft schon, reagiert aber nicht. Beende es über das Symbol neben der Uhr oder im Task-Manager und starte es dann neu."));
+            message(HWND::default(), tr("LazyLoop läuft schon, reagiert aber nicht. Beende es über das Symbol neben der Uhr oder im Task-Manager und starte es dann neu."));
         }
     }
 }
@@ -1927,7 +1928,7 @@ fn start(o: Order) -> Result<()> {
         let win = Win::new(h, Store::open(), home);
         let log = win.app.log.clone();
         std::panic::set_hook(Box::new(move |p| log.line(&tf!("Interner Fehler: {}", p))));
-        win.app.log.line(&tf!("Nochmal {} gestartet", env!("CARGO_PKG_VERSION")));
+        win.app.log.line(&tf!("LazyLoop {} gestartet", env!("CARGO_PKG_VERSION")));
         let hidden = win.app.settings.start_hidden;
         WIN.with(|w| *w.borrow_mut() = Some(win));
         with(|w| w.app.autostart = autostart());
@@ -1939,7 +1940,7 @@ fn start(o: Order) -> Result<()> {
             let icon = tray::app_icon(GetSystemMetricsForDpi(side, GetDpiForWindow(h)).max(16) as u32);
             SendMessageW(h, WM_SETICON, WPARAM(kind as usize), LPARAM(icon.0 as isize));
         }
-        // Läuft Nochmal als Administrator, käme die Nachricht des Explorers sonst nicht durch.
+        // Läuft LazyLoop als Administrator, käme die Nachricht des Explorers sonst nicht durch.
         let _ = ChangeWindowMessageFilterEx(h, TASKBAR.get(), MSGFLT_ALLOW, None);
         DragAcceptFiles(h, true);
         add_tray(h);
@@ -1967,13 +1968,13 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         lang::set(None);
         // Bleibt bis zum Ende offen, Windows gibt ihn mit dem Prozess frei.
-        let only = CreateMutexW(None, false, w!("Nochmal-Instanz"));
+        let only = CreateMutexW(None, false, w!("LazyLoop-Instanz"));
         if GetLastError() == ERROR_ALREADY_EXISTS || only.is_err() {
             return hand_over(&order);
         }
     }
     if let Err(e) = start(order) {
-        message(HWND::default(), &tf!("Nochmal konnte nicht starten: {}", e.message()));
+        message(HWND::default(), &tf!("LazyLoop konnte nicht starten: {}", e.message()));
     }
 }
 
@@ -2020,7 +2021,7 @@ mod tests {
     /// Ganzer Durchlauf mit einem Fenster, das nie sichtbar wird, und Makros, die nur warten.
     #[test]
     fn window_life_without_showing_anything() {
-        let dir = std::env::temp_dir().join(format!("nochmal-fenster-{}", new_id()));
+        let dir = std::env::temp_dir().join(format!("lazyloop-fenster-{}", new_id()));
         let h = create(&RECT { left: 0, top: 0, right: 1000, bottom: 660 }).unwrap();
         let store = Store::at(&dir);
         let mut wait = Macro::new("Warten");
@@ -2029,7 +2030,7 @@ mod tests {
         let mut long = Macro::new("Lange");
         long.tracks[0].steps = vec![Step::new(Action::Wait { ms: 60_000, random_ms: 0 }, 0)];
         store.save(&wait).unwrap();
-        let file = dir.join("lange.nochmal");
+        let file = dir.join("lange.lazyloop");
         store.export(&long, &file).unwrap();
         store.save_settings(&Settings { pause_on_user: false, corner_stop: false, ..Settings::default() }).unwrap();
         let home = rect(h);
@@ -2116,6 +2117,13 @@ mod tests {
         assert_eq!((mode(), SHAPE.get(), hit_test(h, 0, 0)), ("spielt", Shape::Small, HTTRANSPARENT as u32));
         toggle_play(h, Some(long.id.clone()));
         assert!(pump(|| mode() == "ruhe"));
+
+        // Still gestartet bleibt das Fenster danach versteckt, sonst liegt es hinter den anderen.
+        for (quiet, after) in [(true, Show::Hidden), (false, Show::Behind)] {
+            obey(h, Order { start: Some("Warten".into()), quiet, ..Order::default() });
+            assert_eq!(with(|w| w.back), Some((Shape::Main, after)));
+            assert!(pump(|| mode() == "ruhe"));
+        }
 
         // Unbekanntes Makro, dann alles beenden, während etwas läuft
         obey(h, Order { start: Some("Gibt es nicht".into()), ..Order::default() });

@@ -1654,7 +1654,7 @@ mod tests {
         g.glass(r, 20.0);
         g.fill(r, 20.0, C::BLACK.a(0.4));
         g.frost(r.inset(20.0), 10.0, 8.0, C::WHITE.a(0.1));
-        g.text("Nochmal", r, 13.0, 600, C::WHITE, Al::C);
+        g.text("LazyLoop", r, 13.0, 600, C::WHITE, Al::C);
         g.end()
     }
 
@@ -1697,7 +1697,7 @@ mod tests {
             g.shadow(r, 10.0, 6.0, 2.0, C::BLACK);
             g.frost(r, 10.0, 8.0, C::hex(0x336699).a(0.5));
             g.edge(r, 10.0, C::WHITE, C::BLACK);
-            g.text("Nochmal", r, 13.0, 600, C::WHITE, Al::C);
+            g.text("LazyLoop", r, 13.0, 600, C::WHITE, Al::C);
             g.end().unwrap();
             g.pixels().unwrap()
         };

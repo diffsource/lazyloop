@@ -260,7 +260,7 @@ mod tests {
     #[test]
     #[ignore]
     fn template() {
-        let to = std::env::var("NOCHMAL_TEXTE").expect("Zieldatei in NOCHMAL_TEXTE");
+        let to = std::env::var("LAZYLOOP_TEXTE").expect("Zieldatei in LAZYLOOP_TEXTE");
         let all: std::collections::BTreeMap<String, String> = keys().into_iter().map(|k| (k, String::new())).collect();
         std::fs::write(to, serde_json::to_string_pretty(&all).unwrap()).unwrap();
     }

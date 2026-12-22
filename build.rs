@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::{env, fs};
 
-const ICON: &str = "assets/nochmal.ico";
+const ICON: &str = "assets/lazyloop.ico";
 const RT_ICON: u32 = 3;
 const RT_GROUP_ICON: u32 = 14;
 const RT_VERSION: u32 = 16;
@@ -13,7 +13,7 @@ const RT_MANIFEST: u32 = 24;
 /// Die DPI-Einstellung fehlt hier mit Absicht, sie wird in main() gesetzt.
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="nochmal" version="1.0.0.0"/>
+  <assemblyIdentity type="win32" name="lazyloop" version="1.0.0.0"/>
   <dependency><dependentAssembly>
     <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
   </dependentAssembly></dependency>
@@ -50,7 +50,7 @@ fn main() {
     }
     res.push((RT_VERSION, 1, version()));
     res.push((RT_MANIFEST, 1, MANIFEST.into()));
-    let out = Path::new(&env::var("OUT_DIR").unwrap()).join("nochmal-res.o");
+    let out = Path::new(&env::var("OUT_DIR").unwrap()).join("lazyloop-res.o");
     fs::write(&out, object(machine, reloc, &res)).unwrap();
     println!("cargo:rustc-link-arg-bins={}", out.display());
 }
@@ -110,11 +110,11 @@ fn version() -> Vec<u8> {
     // FileDescription ist der Name, den der Task-Manager zeigt.
     let texts = [
         ("Comments", var("CARGO_PKG_DESCRIPTION")),
-        ("FileDescription", "Nochmal".into()),
+        ("FileDescription", "LazyLoop".into()),
         ("FileVersion", number.clone()),
-        ("InternalName", "nochmal".into()),
-        ("OriginalFilename", "nochmal.exe".into()),
-        ("ProductName", "Nochmal".into()),
+        ("InternalName", "lazyloop".into()),
+        ("OriginalFilename", "LazyLoop.exe".into()),
+        ("ProductName", "LazyLoop".into()),
         ("ProductVersion", number),
     ];
     let texts: Vec<_> = texts.iter().filter(|t| !t.1.is_empty()).map(|(k, v)| node(k, true, &wide(v), &[])).collect();
