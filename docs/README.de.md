@@ -1,0 +1,119 @@
+<p align="center"><img src="../assets/logo.png" width="104" alt="Logo von Nochmal"></p>
+
+<h1 align="center">Nochmal</h1>
+
+<p align="center"><b>Ein kleiner Makro-Rekorder für Windows 11, der sieht, was auf dem Bildschirm ist.</b><br>
+Maus und Tastatur aufnehmen, auf Bilder klicken, Zahlen lesen und mehrere Abläufe gleichzeitig laufen lassen.</p>
+
+<p align="center">
+<a href="../README.md">English</a> ·
+<b>Deutsch</b> ·
+<a href="README.fr.md">Français</a> ·
+<a href="README.es.md">Español</a> ·
+<a href="README.ru.md">Русский</a> ·
+<a href="README.zh-CN.md">简体中文</a>
+</p>
+
+![Nochmal mit einem aufgenommenen Makro, seinen Schritten und einem Bild-Schritt rechts](images/de/main.jpg)
+
+Nochmal ist eine einzelne exe mit rund 2,5 MB, geschrieben in Rust. Keine Installation, kein Konto, keine Telemetrie.
+
+## Was es kann
+
+| | |
+| --- | --- |
+| **Aufnehmen und ändern** | Klicks, Tasten, getippter Text, Scrollen, Ziehen und Kameradrehungen werden zu Schritten, die du ändern, verschieben, kopieren und ausschalten kannst. |
+| **Auf Bilder klicken** | Zieh einen Rahmen um einen Knopf, und Nochmal klickt ihn an, wo er auch auftaucht. Auf Wunsch alle Treffer auf einmal oder auch in anderer Größe. |
+| **Auf Farben warten, Zahlen lesen** | Weitermachen, wenn ein Punkt die Farbe wechselt oder ein Zähler `500`, `10K` oder `2,5M` erreicht. |
+| **Mit Wenn-dann entscheiden** | Ein Schritt achtet auf mehrere Bilder, Farben und Zahlen zugleich und startet den passenden Ablauf. |
+| **Zwei Dinge gleichzeitig** | Ein Nebenablauf drückt alle paar Sekunden eine Taste, während der Hauptablauf auf ein Bild wartet. Die Klicks kommen sich nie in die Quere. |
+| **In einem Fenster bleiben** | Binde ein Makro an ein Programm. Positionen und Bilder wachsen mit, wenn das Fenster eine andere Größe hat, und andere Fenster bleiben unberührt. |
+| **Sich selbst befreien** | Wird immer wieder dasselbe angeklickt, ohne dass sich etwas tut, beginnt das Makro von vorn oder startet einen Ablauf deiner Wahl. |
+| **Von allein laufen** | Wiederholen nach Anzahl, Dauer, bis zu einer Uhrzeit oder endlos. Nach Zeitplan starten und mit dem nächsten Makro weitermachen. |
+| **Nachricht aufs Handy** | Discord oder ntfy meldet, wenn ein Makro endet, festhängt oder sein Fenster verliert, auf Wunsch mit einem Bild vom Fenster. |
+| **Platz machen** | Sobald du Maus oder Tastatur benutzt, macht das Makro Pause. Nach ein paar ruhigen Sekunden geht es weiter. |
+
+## Ein genauerer Blick
+
+| Wenn-dann mit Zahlen und Bildern | Statistik für jedes Makro |
+| :---: | :---: |
+| ![Wenn-dann-Schritt mit einer Zahl und einem Bild](images/de/if-then.jpg) | ![Statistik mit Laufzeit, Treffern und den letzten 14 Tagen](images/de/stats.jpg) |
+| **Hilfe beim Festhängen, Fenstergröße, Zeitplan** | **Acht Farbwelten, hell und dunkel** |
+| ![Optionen eines Makros](images/de/options.jpg) | ![Einstellungen mit Farbwelten, Akzentfarbe und Deckkraft](images/de/themes.jpg) |
+
+Solange ein Makro läuft, zeigt eine kleine Pille, was gerade passiert, und weicht von allein aus:
+
+<p align="center"><img src="images/de/pill.jpg" width="460" alt="Pille mit Stopp-Knopf, aktuellem Schritt und Restzeit"></p>
+
+## Loslegen
+
+1. [Nochmal bauen](#bauen) und `nochmal.exe` starten.
+2. **F9** drücken, vormachen, was sich wiederholen soll, und wieder **F9** drücken.
+3. **F10** spielt ab, noch einmal **F10** stoppt.
+
+| Taste | Was sie tut |
+| --- | --- |
+| **F9** | Aufnahme starten und beenden |
+| **F10** | Abspielen und stoppen |
+| Maus in die linke obere Ecke | Stoppt sofort alles |
+| Eigene Taste je Makro | Startet und stoppt dieses Makro von überall |
+
+Die Tasten lassen sich in den Einstellungen ändern, genauso die Sprache: Englisch, Deutsch, Französisch, Spanisch, Russisch und vereinfachtes Chinesisch.
+
+**Einen Knopf anklicken, sobald er auftaucht:** *Schritt hinzufügen*, dann *Bild suchen*, und einen Rahmen um den Knopf ziehen.
+
+**Nebenbei eine Taste drücken:** neben *Hauptablauf* auf *+ Ablauf*, dann *Nebenbei, läuft ständig mit*, und die Taste hinzufügen.
+
+**Eine Nachricht bekommen:** in den Einstellungen einen Discord-Webhook oder ein Thema von [ntfy.sh](https://ntfy.sh) einfügen. Die Adresse bleibt auf deinem PC.
+
+## Gut zu wissen
+
+- Nochmal ist für **Windows 11** gemacht. Andere Versionen sind nicht getestet.
+- Zahlen liest die Texterkennung von Windows. Fehlt sie, sagt Nochmal, was du hinzufügen musst.
+- Ein Programm mit Adminrechten lässt sich nur steuern, wenn auch Nochmal als Administrator läuft.
+- Liefert ein Spiel ein schwarzes Bild, stell es auf randloses Fenster statt Vollbild.
+- Manche Programme und Spiele erlauben keine Makros. Schau vorher in ihre Regeln.
+
+## Deine Daten
+
+Makros, Bilder, Einstellungen, Statistik und Protokoll liegen in `%APPDATA%\Nochmal`. Gibt es neben der exe einen Ordner `daten`, benutzt Nochmal diesen und ist damit portabel. Nichts verlässt deinen PC, außer den Nachrichten, die du selbst einrichtest.
+
+Ein Makro lässt sich samt Bildern als `.nochmal`-Datei exportieren und weitergeben. So startet es direkt:
+
+```powershell
+nochmal.exe --import "Mein Makro.nochmal" --start "Mein Makro"
+```
+
+`--tray` startet Nochmal ohne Fenster.
+
+## Bauen
+
+Du brauchst [Rust](https://rustup.rs). Dann:
+
+```powershell
+cargo build --release
+```
+
+Gebaut und getestet ist es mit der Toolchain `stable-x86_64-pc-windows-gnu`, die ohne Visual Studio auskommt.
+
+Die exe liegt danach in `target\release`. Rust schreibt Pfade deines PCs in die Datei, samt Kontonamen. Willst du die exe weitergeben, bau sie so:
+
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE\.cargo\registry\src=crates"
+cargo build --release
+```
+
+`cargo test` startet die Tests. Sie senden keine echten Eingaben.
+
+## Mitmachen
+
+Einen Fehler gefunden, oder es fehlt etwas? [Schreib ein Issue](https://github.com/diffsource/nochmal/issues).
+
+**Übersetzungen** liegen in [`lang`](../lang). Die deutschen Texte im Quelltext sind die Schlüssel, jede Datei ordnet ihnen eine Sprache zu. Ein Test nennt fehlende Texte. Dieser Befehl zeichnet alle Ansichten in einer Sprache und nennt Texte, die nicht passen:
+
+```powershell
+$env:NOCHMAL_LANG = "fr"; $env:NOCHMAL_SHOTS = "$PWD\target\shots"
+cargo test -- --ignored --nocapture app::tests::bilder
+```
+
+Wenn dir Nochmal hilft, lass einen Stern da. So finden es auch andere.

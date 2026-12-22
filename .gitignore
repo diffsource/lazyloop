@@ -1,0 +1,5 @@
+/target
+# Eigene Makros, Bilder, Einstellungen und Protokolle gehören nicht ins Projekt.
+/daten
+*.nochmal
+*.log

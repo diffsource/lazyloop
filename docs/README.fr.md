@@ -1,0 +1,119 @@
+<p align="center"><img src="../assets/logo.png" width="104" alt="Logo de Nochmal"></p>
+
+<h1 align="center">Nochmal</h1>
+
+<p align="center"><b>Un petit enregistreur de macros pour Windows 11 qui voit ce qu’il y a à l’écran.</b><br>
+Enregistrez souris et clavier, cliquez sur des images, lisez des nombres et faites tourner plusieurs séquences en même temps.</p>
+
+<p align="center">
+<a href="../README.md">English</a> ·
+<a href="README.de.md">Deutsch</a> ·
+<b>Français</b> ·
+<a href="README.es.md">Español</a> ·
+<a href="README.ru.md">Русский</a> ·
+<a href="README.zh-CN.md">简体中文</a>
+</p>
+
+![Nochmal avec une macro enregistrée, ses étapes et une étape image à droite](images/fr/main.jpg)
+
+*Nochmal* veut dire « encore une fois » en allemand. C’est un seul fichier exe d’environ 2,5 Mo, écrit en Rust. Pas d’installation, pas de compte, pas de télémétrie.
+
+## Ce qu’il sait faire
+
+| | |
+| --- | --- |
+| **Enregistrer et modifier** | Clics, touches, texte saisi, défilement, glissements et mouvements de caméra deviennent des étapes que vous pouvez modifier, déplacer, copier et désactiver. |
+| **Cliquer sur des images** | Tracez un cadre autour d’un bouton et Nochmal clique dessus où qu’il apparaisse, sur toutes les occurrences à la fois ou même dans une autre taille. |
+| **Attendre une couleur, lire un nombre** | Continuer quand un point change de couleur ou quand un compteur atteint `500`, `10K` ou `2,5M`. |
+| **Décider avec Si-alors** | Une seule étape surveille plusieurs images, couleurs et nombres et lance la séquence qui convient. |
+| **Faire deux choses à la fois** | Une séquence parallèle appuie sur une touche toutes les quelques secondes pendant que la séquence principale attend une image. Les clics ne se gênent jamais. |
+| **Rester dans une fenêtre** | Liez une macro à un programme. Positions et images s’adaptent si la fenêtre change de taille, et les autres fenêtres restent intactes. |
+| **Se débloquer** | Si le même endroit est cliqué encore et encore sans effet, la macro recommence ou lance une séquence de votre choix. |
+| **Tourner toute seule** | Répétez selon un nombre, une durée, jusqu’à une heure ou sans fin. Lancez selon un planning et enchaînez avec la macro suivante. |
+| **Prévenir votre téléphone** | Discord ou ntfy vous avertit quand une macro se termine, se bloque ou perd sa fenêtre, avec une image de la fenêtre si vous le souhaitez. |
+| **Vous laisser la place** | Dès que vous touchez la souris ou le clavier, la macro se met en pause. Elle reprend après quelques secondes de calme. |
+
+## Vu de plus près
+
+| Si-alors avec nombres et images | Statistiques pour chaque macro |
+| :---: | :---: |
+| ![Étape Si-alors avec un nombre et une image](images/fr/if-then.jpg) | ![Statistiques avec durée, détections et les 14 derniers jours](images/fr/stats.jpg) |
+| **Aide en cas de blocage, taille de la fenêtre, planification** | **Huit thèmes, clairs et sombres** |
+| ![Options d’une macro](images/fr/options.jpg) | ![Réglages avec thèmes, couleur d’accent et opacité](images/fr/themes.jpg) |
+
+Pendant la lecture, une petite pastille montre ce qui se passe et s’écarte toute seule :
+
+<p align="center"><img src="images/fr/pill.jpg" width="460" alt="Pastille avec bouton d’arrêt, étape en cours et temps restant"></p>
+
+## Premiers pas
+
+1. [Compilez Nochmal](#compiler) et lancez `nochmal.exe`.
+2. Appuyez sur **F9**, faites ce qui doit être répété, puis appuyez de nouveau sur **F9**.
+3. **F10** lance la lecture, **F10** l’arrête.
+
+| Touche | Effet |
+| --- | --- |
+| **F9** | Démarrer et arrêter l’enregistrement |
+| **F10** | Lancer et arrêter la lecture |
+| Souris dans le coin supérieur gauche | Arrête tout immédiatement |
+| Touche dédiée par macro | Lance et arrête cette macro depuis n’importe où |
+
+Les touches se changent dans les réglages, tout comme la langue : anglais, allemand, français, espagnol, russe et chinois simplifié.
+
+**Cliquer sur un bouton dès qu’il apparaît :** choisissez *Ajouter une étape*, puis *Chercher une image*, et tracez un cadre autour du bouton.
+
+**Appuyer sur une touche en même temps :** choisissez *+ Nouvelle* à côté de *Principale*, puis *En parallèle, tourne en continu*, et ajoutez la touche.
+
+**Recevoir un message :** collez dans les réglages un webhook Discord ou l’adresse d’un sujet [ntfy.sh](https://ntfy.sh). L’adresse reste sur votre PC.
+
+## Bon à savoir
+
+- Nochmal est fait pour **Windows 11**. Les autres versions ne sont pas testées.
+- La lecture des nombres utilise la reconnaissance de texte de Windows. Si elle manque, Nochmal vous dit quoi ajouter.
+- Un programme lancé en tant qu’administrateur ne peut être contrôlé que si Nochmal l’est aussi.
+- Si un jeu renvoie une image noire, passez-le en fenêtre sans bordure au lieu du plein écran.
+- Certains programmes et jeux interdisent les macros. Vérifiez d’abord leurs règles.
+
+## Vos données
+
+Macros, images, réglages, statistiques et journal se trouvent dans `%APPDATA%\Nochmal`. S’il existe un dossier `daten` à côté de l’exe, Nochmal l’utilise et devient ainsi portable. Rien ne quitte votre PC, sauf les messages que vous configurez vous-même.
+
+Exportez une macro avec ses images dans un fichier `.nochmal` pour la partager. Ceci en lance une directement :
+
+```powershell
+nochmal.exe --import "Ma macro.nochmal" --start "Ma macro"
+```
+
+`--tray` démarre Nochmal sans fenêtre.
+
+## Compiler
+
+Il vous faut [Rust](https://rustup.rs). Ensuite :
+
+```powershell
+cargo build --release
+```
+
+Il est compilé et testé avec la chaîne d’outils `stable-x86_64-pc-windows-gnu`, qui se passe de Visual Studio.
+
+L’exe se trouve dans `target\release`. Rust écrit dans le fichier des chemins de votre PC, y compris le nom de votre compte. Pour partager l’exe, compilez-le ainsi :
+
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE\.cargo\registry\src=crates"
+cargo build --release
+```
+
+`cargo test` lance les tests. Ils n’envoient jamais de vraies saisies.
+
+## Participer
+
+Une erreur ou un manque ? [Ouvrez un ticket](https://github.com/diffsource/nochmal/issues).
+
+**Les traductions** se trouvent dans [`lang`](../lang). Les textes allemands du code servent de clés, chaque fichier leur associe une langue. Un test signale les textes manquants. Cette commande dessine toutes les vues dans une langue et nomme les textes trop longs :
+
+```powershell
+$env:NOCHMAL_LANG = "fr"; $env:NOCHMAL_SHOTS = "$PWD\target\shots"
+cargo test -- --ignored --nocapture app::tests::bilder
+```
+
+Si Nochmal vous est utile, une étoile aide les autres à le trouver.
