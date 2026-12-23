@@ -66,6 +66,8 @@ pub enum Missing {
     /// Diese Runde abbrechen und die nächste beginnen.
     NextRound,
     Stop,
+    /// Hinter dem Ende der innersten Schleife weitermachen, auch der eines Aufrufers.
+    LeaveLoop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +116,37 @@ pub enum Action {
     Branch(BranchStep),
     /// Nachricht aufs Handy, auf Wunsch mit einem Foto des gebundenen Fensters.
     Notify { text: String, shot: bool },
+    Find(FindStep),
+    /// Alles bis zum passenden `LoopEnd` so oft wiederholen. None: endlos.
+    Loop { times: Option<u32> },
+    LoopEnd,
+    Count(CountStep),
+}
+
+/// Sucht einen Text auf dem Bildschirm.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FindStep {
+    pub text: String,
+    pub area: Option<Area>,
+    pub wait_for: WaitFor,
+    pub found: Found,
+    /// Alle Stellen nacheinander bedienen statt nur die beste.
+    pub all: bool,
+    /// None wartet unbegrenzt, Some(0) schaut genau einmal nach.
+    pub timeout_ms: Option<u64>,
+    pub missing: Missing,
+}
+
+/// Zählt mit, wie oft es hier vorbeikommt, und tut bei jedem `every`. Mal etwas.
+/// Schritte mit demselben Namen zählen gemeinsam.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CountStep {
+    pub name: String,
+    pub every: u32,
+    /// Id des Ablaufs, der dann einmal durchläuft.
+    pub run: Option<String>,
+    /// Wie es danach weitergeht. `Stop` heißt hier: Das Makro ist fertig.
+    pub then: Missing,
 }
 
 /// Woran ein Fall erkannt wird.
@@ -123,12 +156,13 @@ pub enum Sight {
     Color { x: i32, y: i32, rgb: [u8; 3], tolerance: u8 },
     /// Eine Zahl auf dem Bildschirm. `value` bleibt so stehen, wie sie eingegeben wurde, z. B. "10K".
     Number { area: Area, above: bool, value: String },
+    Text { text: String, area: Option<Area> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Case {
     pub sight: Sight,
-    /// Bei Bildern: was mit dem Treffer passiert, bevor der Ablauf startet.
+    /// Bei Bildern und Texten: was mit dem Treffer passiert, bevor der Ablauf startet.
     pub found: Found,
     /// Id des Ablaufs, der dann einmal durchläuft. None macht einfach weiter.
     pub run: Option<String>,
@@ -190,9 +224,31 @@ impl Step {
                 Action::Look { moves } => moves.last().map_or(0, |p| p.0 as u64),
                 Action::Color(_) => 20,
                 Action::Branch(_) => 100,
-                Action::Notify { .. } => 0,
+                Action::Find(_) => 300,
+                Action::Notify { .. } | Action::Loop { .. } | Action::LoopEnd | Action::Count(_) => 0,
             }
     }
+
+    /// Anfang oder Ende einer Schleife.
+    pub fn is_loop(&self) -> bool {
+        matches!(self.action, Action::Loop { .. } | Action::LoopEnd)
+    }
+}
+
+/// Schleifen als (Anfang, Ende), nach Anfang geordnet. Fehlt ein Ende, reicht die Schleife bis hinter
+/// den letzten Schritt. Ein Ende ohne Anfang gehört zu keiner.
+pub fn loops(steps: &[Step]) -> Vec<(usize, usize)> {
+    let (mut out, mut open) = (vec![], vec![]);
+    for (i, s) in steps.iter().enumerate() {
+        match s.action {
+            Action::Loop { .. } => open.push(i),
+            Action::LoopEnd => out.extend(open.pop().map(|a| (a, i))),
+            _ => {}
+        }
+    }
+    out.extend(open.into_iter().map(|a| (a, steps.len())));
+    out.sort_unstable();
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,12 +299,35 @@ impl Track {
     pub fn new(name: &str, mode: TrackMode) -> Self {
         Track { id: new_id(), name: name.into(), mode, steps: vec![] }
     }
+    /// Ungefähre Dauer einer Runde. Eine endlose Schleife zählt einmal.
     pub fn duration(&self) -> u64 {
-        self.steps.iter().map(|s| s.duration()).sum()
+        // Je offener Schleife die Summe bisher und die Zahl der Durchgänge.
+        let mut open = vec![(0u64, 1u64)];
+        let close = |open: &mut Vec<(u64, u64)>| {
+            if open.len() > 1 {
+                let (sum, times) = open.pop().unwrap_or_default();
+                let outer = &mut open.last_mut().expect("nie leer").0;
+                *outer = outer.saturating_add(sum.saturating_mul(times));
+            }
+        };
+        for s in &self.steps {
+            if let Action::Loop { times } = s.action {
+                open.push((0, times.filter(|_| s.enabled).unwrap_or(1).max(1) as u64));
+            }
+            let sum = &mut open.last_mut().expect("nie leer").0;
+            *sum = sum.saturating_add(s.duration());
+            if s.action == Action::LoopEnd {
+                close(&mut open);
+            }
+        }
+        while open.len() > 1 {
+            close(&mut open);
+        }
+        open[0].0
     }
     /// Hat mindestens einen aktiven Schritt.
     pub fn runs(&self) -> bool {
-        self.steps.iter().any(|s| s.enabled)
+        self.steps.iter().any(|s| s.enabled && !s.is_loop())
     }
 }
 
@@ -492,6 +571,8 @@ pub struct Settings {
     pub log: bool,
     /// Neue Versionen von allein laden.
     pub update: bool,
+    /// Beim Abspielen Rahmen um alles zeigen, was gesucht und erkannt wird.
+    pub live: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -592,6 +673,7 @@ impl Default for Settings {
             default_timeout_s: 10,
             log: true,
             update: true,
+            live: false,
         }
     }
 }
@@ -863,6 +945,26 @@ mod tests {
         assert!(!m.guard.on && !m.plan.on && m.fit.is_none() && m.next.is_none());
         let s: Settings = serde_json::from_str(r#"{"play_vk": 119}"#).unwrap();
         assert!(s.play_vk == 119 && s.phone.url.is_empty() && s.lang.is_none());
+    }
+
+    #[test]
+    fn loops_and_their_time() {
+        let (l, e) = (|n| Step::new(Action::Loop { times: Some(n) }, 0), || Step::new(Action::LoopEnd, 0));
+        let w = |ms| Step::new(Action::Wait { ms, random_ms: 0 }, 0);
+        let time = |steps: &[Step]| Track { steps: steps.to_vec(), ..Track::new("", TrackMode::Side) }.duration();
+        // Verschachtelt: 10 + 3 × (5 + 2 × 1) + 7
+        let v = [w(10), l(3), w(5), l(2), w(1), e(), e(), w(7)];
+        assert_eq!((loops(&v), time(&v)), (vec![(1, 6), (3, 5)], 38));
+        // Ein Ende zu viel zählt nicht, ein fehlendes liegt hinter dem letzten Schritt.
+        let v = [e(), l(2), w(4)];
+        assert_eq!((loops(&v), time(&v)), (vec![(1, 3)], 8));
+        let mut v = [l(5), w(4), e()];
+        v[0].enabled = false;
+        assert_eq!(time(&v), 4);
+        let mut t = Track { steps: vec![l(5), e()], ..Track::new("", TrackMode::Side) };
+        assert!(!t.runs());
+        t.steps.push(w(1));
+        assert!(t.runs());
     }
 
     #[test]

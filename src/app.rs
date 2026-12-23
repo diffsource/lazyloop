@@ -14,9 +14,11 @@ use crate::model::*;
 use crate::ocr;
 use crate::player::{Done, Progress, Tally};
 use crate::stats::{self, Day, Stats};
+use crate::text;
 use crate::update::Update;
 use crate::vision::{self, Frame, Template};
 use crate::window;
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -191,6 +193,8 @@ pub struct Drag {
     pub y0: f32,
     pub on: bool,
     pub to: usize,
+    /// Nur diese Zeile war gewählt.
+    pub alone: bool,
 }
 
 /// Was der Inspektor nach dem Einfügen eines Schritts gleich anbieten soll.
@@ -343,15 +347,21 @@ pub fn side_count(m: &Macro) -> usize {
 
 /// Zweite Zeile der Pille beim Abspielen.
 pub fn play_line(p: &Progress, r: &Repeat, steps: usize, left: Option<Duration>) -> String {
-    let mut s = match r.mode {
-        RepeatMode::Count if r.count <= 1 && steps > 0 => tf!("Schritt {} von {}", (p.step + 1).min(steps), steps),
-        RepeatMode::Count => tf!("Runde {} von {}", p.round.max(1), r.count.max(1)),
+    let lap = p.lap.map(|(n, of)| match of {
+        Some(of) => tf!("Durchgang {} von {}", n, of),
+        None => tf!("Durchgang {}", n),
+    });
+    let mut s = match (r.mode, lap) {
+        (RepeatMode::Count, Some(lap)) if r.count <= 1 => lap,
+        (_, Some(lap)) => format!("{}, {lap}", tf!("Runde {}", p.round.max(1))),
+        (RepeatMode::Count, _) if r.count <= 1 && steps > 0 => tf!("Schritt {} von {}", (p.step + 1).min(steps), steps),
+        (RepeatMode::Count, _) => tf!("Runde {} von {}", p.round.max(1), r.count.max(1)),
         _ => tf!("Runde {}", p.round.max(1)),
     };
     if let Some(l) = left {
         s += &tf!(", noch {}", describe::clock(l.as_secs_f64().ceil() as u64));
     }
-    if p.side > 0 {
+    if p.side > 0 && p.lap.is_none() {
         s += &tf!(", {} nebenbei", p.side);
     }
     s
@@ -448,6 +458,7 @@ impl App {
     pub fn new(store: Store) -> App {
         let settings = store.settings();
         speak(&settings);
+        crate::live::set(settings.live);
         let doc = Doc::new(store.load_all(), &settings.last);
         let log = Log::new(&store.root);
         log.set_on(settings.log);
@@ -502,6 +513,13 @@ impl App {
             save_at: None,
             again: false,
         }
+    }
+
+    /// Schaltet die Rahmen beim Abspielen ein oder aus, auch mittendrin.
+    pub fn set_live(&mut self, on: bool) {
+        self.settings.live = on;
+        self.settings_dirty = true;
+        crate::live::set(on);
     }
 
     // Meldungen
@@ -864,6 +882,39 @@ impl App {
         self.add(Action::Branch(BranchStep { cases: vec![], timeout_ms, missing }));
     }
 
+    pub fn add_find(&mut self) {
+        let (timeout_ms, missing) = (self.timeout(), self.missing());
+        self.add(Action::Find(FindStep {
+            text: String::new(),
+            area: None,
+            wait_for: WaitFor::Appear,
+            found: Found::Click,
+            all: false,
+            timeout_ms,
+            missing,
+        }));
+        self.after = Some(After::Type);
+    }
+
+    /// Legt eine Schleife um die gewählten Schritte. `new` macht bei nur einem gewählten eine leere dahinter.
+    pub fn add_loop(&mut self, new: bool) {
+        let empty = self.doc.sel.is_empty() || (new && self.doc.sel.len() == 1);
+        self.reveal = Some(self.doc.wrap(Some(5), empty));
+        self.view = View::Macro;
+        if empty {
+            self.say(Tone::Info, tr("Neue Schritte landen jetzt in der Schleife. Du kannst auch vorhandene hineinziehen."));
+        }
+    }
+
+    pub fn add_count(&mut self) {
+        let taken = |n: &str| {
+            let steps = self.doc.mac().tracks.iter().flat_map(|t| &t.steps);
+            steps.filter_map(|s| if let Action::Count(c) = &s.action { Some(&c.name) } else { None }).any(|x| x == n)
+        };
+        let name = free_name(tr("Zähler"), taken);
+        self.add(Action::Count(CountStep { name, every: 10, run: None, then: Missing::Continue }));
+    }
+
     pub fn add_notify(&mut self) {
         self.add(Action::Notify { text: String::new(), shot: false });
         self.after = Some(After::Type);
@@ -984,13 +1035,13 @@ impl App {
             };
             match p {
                 Pick::Area(i) => self.edit(i, |x| {
-                    if let Action::Image(s) = x {
-                        s.area = Some(a);
+                    if let Action::Image(ImageStep { area, .. }) | Action::Find(FindStep { area, .. }) = x {
+                        *area = Some(a);
                     }
                 }),
                 Pick::CaseArea(i, c) => self.edit(i, |x| {
                     if let Action::Branch(b) = x {
-                        if let Some(Case { sight: Sight::Image { area, .. }, .. }) = b.cases.get_mut(c) {
+                        if let Some(Case { sight: Sight::Image { area, .. } | Sight::Text { area, .. }, .. }) = b.cases.get_mut(c) {
                             *area = Some(a);
                         }
                     }
@@ -1109,6 +1160,20 @@ impl App {
                     Err(e) => none(&e),
                 }
             }
+            Action::Find(s) => {
+                let Some(f) = vision::capture(place.screen(s.area)) else { return none(no_shot) };
+                if f.is_black() {
+                    return none(black);
+                }
+                if !text::usable(&s.text) {
+                    return none(tr("Trag zuerst den Text ein, der gesucht werden soll."));
+                }
+                let until = Instant::now() + ocr::PATIENCE;
+                match text_result(text::Page::new(Cow::Owned(f)).find(&s.text, s.all, &mut 0, &|| Instant::now() < until), s.all) {
+                    Ok((text, marks)) => (Tone::Good, text, marks),
+                    Err(e) => none(&e),
+                }
+            }
             Action::Color(s) => match pixel(s.x, s.y) {
                 None => none(no_shot),
                 Some(c) if vision::color_near(c, s.rgb, s.tolerance) => (Tone::Good, tr("Die Farbe ist gerade da.").into(), vec![]),
@@ -1120,6 +1185,9 @@ impl App {
                     return none(black);
                 }
                 let mut read = vec![];
+                // Das Fenster steht so lange still, deshalb liest jeder Bereich nur einmal und alle zusammen nicht endlos.
+                let until = Instant::now() + ocr::PATIENCE;
+                let mut pages: Vec<(Option<Area>, text::Page)> = vec![];
                 for (n, c) in b.cases.iter().enumerate() {
                     let hit = match &c.sight {
                         Sight::Number { area, above, value } => {
@@ -1152,6 +1220,27 @@ impl App {
                         }
                         Sight::Color { x, y, rgb, tolerance } => {
                             pixel(*x, *y).filter(|p| vision::color_near(*p, *rgb, *tolerance)).map(|_| vec![])
+                        }
+                        Sight::Text { text, area } => {
+                            let known = pages.iter().position(|p| p.0 == *area);
+                            let at = match known {
+                                Some(at) => at,
+                                None => {
+                                    let f = match area {
+                                        Some(a) => vision::capture(place.screen(Some(*a))),
+                                        None => screen.clone(),
+                                    };
+                                    let Some(f) = f else { return none(no_shot) };
+                                    pages.push((*area, text::Page::new(Cow::Owned(f))));
+                                    pages.len() - 1
+                                }
+                            };
+                            let s = pages[at].1.find(text, false, &mut 0, &|| Instant::now() < until);
+                            // Leere Texte treffen nie zu, das ist kein Fehler der Erkennung.
+                            if s.unsure && text::usable(text) {
+                                return none(&text_result(s, false).unwrap_err());
+                            }
+                            text_result(s, false).ok().map(|x| x.1)
                         }
                     };
                     if let Some(marks) = hit {
@@ -1484,6 +1573,26 @@ impl App {
     }
 }
 
+/// Ergebnis einer Probe. Ok: Meldung und Fundstellen, Err: was stattdessen zu lesen ist.
+#[allow(clippy::type_complexity)]
+fn text_result(s: text::Seen, all: bool) -> Result<(String, Vec<(Area, String)>), String> {
+    let mark = |h: &vision::Hit| (Area { x: h.x, y: h.y, w: h.w, h: h.h }, percent(h.score));
+    match (s.hits.len(), s.near) {
+        (0, _) if s.blind => Err(tr(text::NO_READER).into()),
+        (0, _) if s.unsure => Err(tr(text::SILENT).into()),
+        (0, _) if s.lines.is_empty() => Err(tr("Nicht gefunden. Hier ist gerade gar kein Text zu lesen.").into()),
+        (0, Some((_, there))) => Err(tf!("Nicht gefunden. Am ähnlichsten ist „{}“.", there)),
+        (0, None) => {
+            let some: Vec<String> = s.lines.iter().take(5).map(|l| tf!("„{}“", l)).collect();
+            Err(tf!("Nicht gefunden. Zu lesen ist hier: {}", some.join(", ")))
+        }
+        (1, _) => Ok((tr("Gefunden.").into(), vec![mark(&s.hits[0])])),
+        (n, _) if all => Ok((tf!("An {} Stellen gefunden.", n), s.hits.iter().take(12).map(mark).collect())),
+        (n, _) => Ok((tf!("An {} Stellen gefunden, genommen wird diese.", n), vec![mark(&s.hits[0])])),
+    }
+}
+
+
 fn place_of(t: &Target) -> Result<Place, String> {
     match window::find(t) {
         Some(w) if !w.minimized => Ok(Place { dx: w.area.x, dy: w.area.y, whole: w.area, bound: true, k: (1.0, 1.0) }),
@@ -1740,6 +1849,44 @@ impl App {
         Ok(out)
     }
 
+    /// Ein erfundenes Programm, über dem die Live-Ansicht liegt.
+    fn live_picture(ui: &mut crate::ui::Ui, w: f32, h: f32) {
+        use crate::gfx::{Al, C, R};
+        use crate::player::{Mark, Sighting};
+        ui.backdrop(R::new(0.0, 0.0, w, h), 16.0);
+        let (text, text2, field, panel) = (ui.t.text, ui.t.text2, ui.t.field, ui.t.panel);
+        let g = &mut ui.g;
+        g.text(word("Beispielprogramm"), R::new(0.0, 14.0, w, 20.0), 13.0, 600, text2, Al::C);
+        let card = R::new(40.0, 60.0, w - 80.0, h - 100.0);
+        g.fill(card, 16.0, panel);
+        g.text(word("Bericht bestätigen"), R::new(80.0, 92.0, 500.0, 34.0), 25.0, 600, text, Al::L);
+        for (i, k) in [0.92, 0.8, 0.86, 0.55].into_iter().enumerate() {
+            g.fill(R::new(80.0, 152.0 + i as f32 * 26.0, (w - 160.0) * k, 11.0), 5.5, field);
+        }
+        let done = word("Bericht ist fertig");
+        let wide = g.measure(done, 19.0, 600).ceil();
+        g.text(done, R::new(80.0, 316.0, wide + 2.0, 26.0), 19.0, 600, text, Al::L);
+        let mut knob = |x: f32, label: &str, c: u32| {
+            let r = R::new(x, 414.0, 168.0, 52.0);
+            g.fill(r, 10.0, C::hex(c));
+            g.text(label, r, 20.0, 600, C::WHITE, Al::C);
+        };
+        knob(w - 248.0, word("Weiter"), 0x2F8F45);
+        knob(80.0, word("Neu laden"), 0x8A6A3C);
+        let mark = |x: f32, y: f32, w: f32, h: f32, label: String, ok| {
+            Mark { area: Area { x: x as i32, y: y as i32, w: w as i32, h: h as i32 }, label, ok }
+        };
+        let seen = [
+            Sighting { area: None, marks: vec![mark(78.0, 316.0, wide + 4.0, 26.0, format!("{} {}", tf!("„{}“", done), percent(1.0)), true)] },
+            Sighting {
+                area: Some(Area { x: 60, y: 374, w: w as i32 - 120, h: 110 }),
+                marks: vec![mark(w - 248.0, 414.0, 168.0, 52.0, format!("{} {}", word("Weiter-Knopf"), percent(0.98)), true)],
+            },
+            Sighting { area: None, marks: vec![mark(80.0, 414.0, 168.0, 52.0, tf!("{} {}, nötig {}", word("Fertig-Zeichen"), percent(0.64), percent(0.9)), false)] },
+        ];
+        crate::live::draw(g, &seen, Area { x: 0, y: 0, w: w as i32, h: h as i32 });
+    }
+
     /// Rendert die wichtigsten Ansichten ohne Fenster, jeweils dunkel und hell. `only` nennt die gewünschten,
     /// leer heißt alle. Mit Rand liegen sie samt Schatten auf einem Hintergrund, so wie auf der Projektseite.
     pub fn shots(dir: &Path, only: &str, look: (Skin, Accent), margin: f32) -> windows::core::Result<Vec<PathBuf>> {
@@ -1800,7 +1947,7 @@ impl App {
             }),
             ("update", |a| {
                 a.doc.select_only(4);
-                a.updated(Update::Ready("1.3.0".into()));
+                a.updated(Update::Ready("1.4.0".into()));
             }),
             ("einstellungen", |a| {
                 a.settings.phone.url = "https://ntfy.sh/beispiel".into();
@@ -1834,6 +1981,61 @@ impl App {
                     b.cases.insert(0, c);
                 });
             }),
+            ("text", |a| {
+                a.doc.select_only(4);
+                a.add_find();
+                a.edit(5, |x| if let Action::Find(s) = x { s.text = word("Weiter").into() });
+                a.after = None;
+            }),
+            ("text-fall", |a| {
+                a.doc.select_only(3);
+                a.doc.change(0, |m| {
+                    let Action::Branch(b) = &mut m.tracks[0].steps[3].action else { return };
+                    b.cases[0].sight = Sight::Text { text: word("Fertig").into(), area: Some(Area { x: 1480, y: 32, w: 160, h: 40 }) };
+                    b.cases[1].sight = Sight::Text { text: String::new(), area: None };
+                });
+            }),
+            ("schleife", |a| {
+                a.doc.change(0, |m| {
+                    let done = m.tracks[2].id.clone();
+                    let steps = &mut m.tracks[0].steps;
+                    let next = steps[4].action.clone();
+                    let find = FindStep {
+                        text: word("Weiter").into(), area: None, wait_for: WaitFor::Appear, found: Found::Click, all: false,
+                        timeout_ms: Some(10_000), missing: Missing::LeaveLoop,
+                    };
+                    let count = CountStep { name: tr("Zähler").into(), every: 10, run: Some(done), then: Missing::Continue };
+                    let wait = |ms| Action::Wait { ms, random_ms: 0 };
+                    let all = [
+                        Action::Loop { times: None },
+                        Action::Find(find),
+                        Action::Loop { times: Some(3) },
+                        next,
+                        wait(500),
+                        Action::LoopEnd,
+                        Action::Count(count),
+                        Action::LoopEnd,
+                    ];
+                    steps.splice(1.., all.map(|x| Step::new(x, 0)));
+                });
+                a.doc.select_only(7);
+            }),
+            ("schleife-form", |a| {
+                a.doc.select_only(1);
+                a.doc.click(2, true, false);
+                a.add_loop(false);
+            }),
+            ("schleife-endlos", |a| {
+                a.doc.select_only(1);
+                a.doc.wrap(None, false);
+            }),
+            ("schleife-ende", |a| {
+                a.doc.select_only(1);
+                a.doc.wrap(None, false);
+                a.doc.select_only(3);
+            }),
+            // Zeichnet `live_picture` statt des Fensters.
+            ("live", |_| {}),
             ("nachricht", |a| {
                 a.doc.select_only(9);
                 a.add(Action::Notify { text: word("Bericht ist fertig").into(), shot: true });
@@ -1879,6 +2081,7 @@ impl App {
                     "einstellungen" | "optionen" | "statistik" | "zahl" if margin > 0.0 => (WIN_W, 860.0),
                     "einstellungen" => (WIN_W, 2780.0),
                     "optionen" => (WIN_W, 1060.0),
+                    "live" => (WIN_W, 560.0),
                     "statistik" | "zahl" => (WIN_W, 860.0),
                     _ => a.shape.size(),
                 };
@@ -1888,7 +2091,7 @@ impl App {
                 // Mehrere Durchgänge, bis gemessene Höhen und Übergänge stehen.
                 for n in 0..60 {
                     ui.begin();
-                    a.frame(&mut ui, w, h);
+                    if *name == "live" { App::live_picture(&mut ui, w, h) } else { a.frame(&mut ui, w, h) }
                     if n == 3 && margin > 0.0 {
                         // Die Projektseite zeigt aus den Einstellungen die Farbwelten.
                         ui.scroll_to(crate::ui::id("setscroll", 0), 388.0, 760.0);
@@ -2082,11 +2285,27 @@ mod tests {
         m.tracks[3].steps.push(off);
         let mut number = number_case(Area { x: 1, y: 2, w: 30, h: 40 });
         number.run = Some(m.tracks[2].id.clone());
+        let words = Case { sight: Sight::Text { text: "Weiter".into(), area: None }, found: Found::Click, run: Some(m.tracks[3].id.clone()) };
+        let last = m.tracks[3].id.clone();
         m.tracks[1].steps.extend([
             Step::new(Action::Path { points: vec![(0, -5, 7), (16, 900, 40)] }, 1),
             Step::new(Action::Notify { text: "Fertig: \"10K\" \\ 你好".into(), shot: true }, 2),
             Step::new(Action::Text { text: "Zeile 1\nZeile 2\t🙂".into(), per_char_ms: 9 }, 3),
-            Step::new(Action::Branch(BranchStep { cases: vec![number], timeout_ms: Some(0), missing: Missing::Continue }), 4),
+            Step::new(Action::Branch(BranchStep { cases: vec![number, words], timeout_ms: Some(0), missing: Missing::LeaveLoop }), 4),
+            Step::new(Action::Loop { times: Some(7) }, 5),
+            Step::new(Action::Loop { times: None }, 6),
+            Step::new(Action::Find(FindStep {
+                text: "Größe \"10\" 你好".into(),
+                area: Some(Area { x: 9, y: 8, w: 70, h: 60 }),
+                wait_for: WaitFor::Vanish,
+                found: Found::RightClick,
+                all: true,
+                timeout_ms: None,
+                missing: Missing::LeaveLoop,
+            }), 7),
+            Step::new(Action::LoopEnd, 8),
+            Step::new(Action::Count(CountStep { name: "Zähler 你".into(), every: 12, run: Some(last), then: Missing::Stop }), 9),
+            Step::new(Action::LoopEnd, 10),
         ]);
         m.repeat = Repeat { mode: RepeatMode::Clock, count: 7, duration_s: 77, clock_min: 61, speed: 1.3 };
         m.target = Some(Target { exe: "spiel.exe".into(), title: "Mein Spiel ä".into() });
@@ -2247,6 +2466,11 @@ mod tests {
         assert_eq!(play_share(&p, &r, 4, Duration::ZERO, None), None);
         r.mode = RepeatMode::Duration;
         let l = Duration::from_millis(61_200);
+        p.lap = Some((2, Some(5)));
+        assert_eq!(play_line(&p, &r, 4, Some(l)), "Runde 3, Durchgang 2 von 5, noch 1:02");
+        p.lap = Some((8, None));
+        assert_eq!(play_line(&p, &Repeat::default(), 4, None), "Durchgang 8");
+        p.lap = None;
         assert_eq!(play_line(&p, &r, 4, Some(l)), "Runde 3, noch 1:02, 2 nebenbei");
         assert_eq!(play_share(&p, &r, 4, l / 2, Some(l)), Some(0.5));
         assert_eq!(result_text(&Done::TimeUp, 12).1, "Die Zeit ist um, das waren 12 Runden.");

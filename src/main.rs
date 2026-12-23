@@ -16,6 +16,7 @@ mod describe;
 mod doc;
 mod gfx;
 mod input;
+mod live;
 mod log;
 mod logo;
 mod model;
@@ -26,6 +27,7 @@ mod recorder;
 mod shadow;
 mod snip;
 mod stats;
+mod text;
 mod theme;
 mod tray;
 mod ui;
@@ -186,6 +188,7 @@ struct Link {
     log: log::Log,
     phone: Phone,
     url: String,
+    frames: live::Frames,
 }
 
 impl Host for Link {
@@ -211,6 +214,15 @@ impl Host for Link {
 
     fn message(&self, text: String, photo: Option<Vec<u8>>) {
         send(&self.phone, &self.url, &self.log, text, photo);
+    }
+
+    fn live(&self) -> bool {
+        // Tests sollen niemandem Rahmen auf den Bildschirm malen.
+        live::on() && !cfg!(test)
+    }
+
+    fn saw(&self, key: usize, s: Option<player::Sighting>) {
+        self.frames.saw(key, s);
     }
 }
 
@@ -1035,7 +1047,9 @@ fn launch(h: HWND) {
         // Gibt es das nächste Makro nicht mehr, ist dieses das letzte.
         m.next = m.next.filter(|id| w.app.doc.find(id).is_some_and(|m| m.runs()));
         let url = w.app.settings.phone.url.clone();
-        let link = Link { hwnd: h.0 as isize, news: w.news.clone(), log: w.app.log.clone(), phone: w.phone.clone(), url };
+        let log = w.app.log.clone();
+        let frames = live::Frames::new(log.clone());
+        let link = Link { hwnd: h.0 as isize, news: w.news.clone(), log, phone: w.phone.clone(), url, frames };
         Some((m, w.app.store.clone(), w.app.settings.clone(), link))
     });
     let Some((m, store, settings, link)) = go.flatten() else {

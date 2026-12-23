@@ -25,6 +25,14 @@ struct World {
     covered: bool,
     /// Was als Zahl zu lesen ist.
     number: Option<f64>,
+    /// Zu lesende Texte wie die Bilder, jeder ist 40 × 12 groß.
+    texts: Vec<(&'static str, i32, i32)>,
+    /// So viele Leseversuche bleiben ohne Antwort.
+    mute: u32,
+    /// Es gibt gar keine Texterkennung.
+    blind: bool,
+    live: bool,
+    seen: Vec<(usize, Option<Sighting>)>,
     /// Nachrichten aufs Handy: Text und ob ein Foto dabei war.
     notes: Vec<(String, bool)>,
     sizes: Vec<(i32, i32)>,
@@ -89,6 +97,12 @@ impl Host for Fake {
                     f.px[at..][..p.w * 4].copy_from_slice(&p.px[r * p.w * 4..][..p.w * 4]);
                 }
             }
+            for (name, x, y) in &w.texts {
+                for r in 0..12 {
+                    let at = ((*y as usize + r) * W + *x as usize) * 4;
+                    f.px[at..][..40 * 4].fill(name.bytes().fold(7, |a, b| a.wrapping_mul(31) ^ b));
+                }
+            }
             f
         };
         (self.0.hook)(&self.0, &Call::Look);
@@ -118,8 +132,31 @@ impl Host for Fake {
     fn user_idle_ms(&self) -> u64 {
         self.0.w().user.map_or(u64::MAX, |t| t.elapsed().as_millis() as u64)
     }
-    fn number(&self, _: &Frame) -> Option<f64> {
-        self.0.w().number
+    fn number(&self, _: &Frame) -> Option<Reading> {
+        self.0.w().number.map(|value| Reading { value, text: value.to_string() })
+    }
+    fn text(&self, p: &mut Page, want: &str, all: bool, _: &mut usize, _: &dyn Fn() -> bool) -> text::Seen {
+        let f = p.frame();
+        {
+            let mut w = self.0.w();
+            if w.blind || w.mute > 0 {
+                w.mute = w.mute.saturating_sub(1);
+                return text::Seen { unsure: true, blind: w.blind, ..Default::default() };
+            }
+        }
+        let inside = |x: i32, y: i32| x >= f.x && y >= f.y && x + 40 <= f.x + f.w as i32 && y + 12 <= f.y + f.h as i32;
+        let there: Vec<_> = self.0.w().texts.iter().filter(|t| inside(t.1, t.2)).copied().collect();
+        let hit = |t: &(&str, i32, i32), score| Hit { x: t.1, y: t.2, w: 40, h: 12, score };
+        let mut hits: Vec<Hit> = there.iter().filter(|t| t.0 == want).map(|t| hit(t, 1.0)).collect();
+        hits.truncate(if all { usize::MAX } else { 1 });
+        let near = there.first().filter(|_| hits.is_empty()).map(|t| (hit(t, 0.6), t.0.to_string()));
+        text::Seen { hits, near, lines: there.iter().map(|t| t.0.to_string()).collect(), ..Default::default() }
+    }
+    fn live(&self) -> bool {
+        self.0.w().live
+    }
+    fn saw(&self, key: usize, s: Option<Sighting>) {
+        self.0.w().seen.push((key, s));
     }
     fn message(&self, text: String, photo: Option<Vec<u8>>) {
         self.0.w().notes.push((text, photo.is_some()));
@@ -317,6 +354,28 @@ fn case(file: &str, found: Found, run: Option<&Track>) -> Case {
 fn branch(cases: Vec<Case>, timeout_ms: Option<u64>, missing: Missing) -> Step {
     step(Action::Branch(BranchStep { cases, timeout_ms, missing }))
 }
+fn find(text: &str) -> FindStep {
+    FindStep {
+        text: text.into(), area: None, wait_for: WaitFor::Appear, found: Found::Click, all: false,
+        timeout_ms: None, missing: Missing::Continue,
+    }
+}
+fn read(s: FindStep) -> Step {
+    step(Action::Find(s))
+}
+fn repeat(times: impl Into<Option<u32>>) -> Step {
+    step(Action::Loop { times: times.into() })
+}
+fn end() -> Step {
+    step(Action::LoopEnd)
+}
+fn every(n: u32, name: &str, run: Option<&Track>, then: Missing) -> Step {
+    step(Action::Count(CountStep { name: name.into(), every: n, run: run.map(|t| t.id.clone()), then }))
+}
+/// Sieht einmal nach einem Bild, das es nicht gibt.
+fn never(missing: Missing) -> Step {
+    see(ImageStep { timeout_ms: Some(0), missing, ..image("c.png") })
+}
 fn nap(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
@@ -353,8 +412,11 @@ impl Timer {
     fn within(&self, from_ms: u64, to_ms: u64) {
         self.check(self.from.elapsed(), from_ms, to_ms);
     }
+    fn lost(&self) -> Duration {
+        Duration::from_micros(self.lost_us.load(Ordering::Relaxed) as u64)
+    }
     fn check(&self, took: Duration, from_ms: u64, to_ms: u64) {
-        let lost = Duration::from_micros(self.lost_us.load(Ordering::Relaxed) as u64);
+        let lost = self.lost();
         println!("{took:?} von höchstens {to_ms} ms, davon {lost:?} Stau");
         assert!(took >= Duration::from_millis(from_ms), "zu früh: {took:?}, mindestens {from_ms} ms");
         assert!(took < Duration::from_millis(to_ms) + lost, "zu langsam: {took:?}, höchstens {to_ms} ms und {lost:?} Stau");
@@ -600,7 +662,10 @@ fn long_hold_lets_others_type() {
     assert_eq!(up.len(), 1);
     let down = l.downs(b'W')[0];
     t.check(up[0].duration_since(down), 390, 500);
-    assert!(l.downs(b'E').iter().filter(|t| **t > down && **t < up[0]).count() >= 6);
+    // Ist der PC überlastet, passen entsprechend weniger in dieselbe Zeit.
+    let need = (6 * 400u64.saturating_sub(t.lost().as_millis() as u64) / 400).max(1);
+    let typed = l.downs(b'E').iter().filter(|t| **t > down && **t < up[0]).count() as u64;
+    assert!(typed >= need, "{typed} statt {need}");
 }
 
 #[test]
@@ -1234,4 +1299,377 @@ fn messages_go_out_with_a_photo_of_the_window_only() {
     l.run(Macro { target: None, ..m });
     let notes = l.w().notes.clone();
     assert_eq!((notes.len(), &notes[0]), (2, &("Test: Geschafft!".to_string(), false)));
+}
+
+// ---- Texte
+
+/// Mitte eines Testtexts.
+fn middle(x: i32, y: i32) -> (i32, i32) {
+    (x + 20, y + 6)
+}
+
+#[test]
+fn text_is_clicked_in_its_middle() {
+    let l = lab();
+    l.w().texts = vec![("Start", 50, 60), ("Start", 200, 60), ("Ende", 50, 200)];
+    let part = Area { x: 180, y: 0, w: 200, h: 100 };
+    let steps = vec![
+        read(find("Start")),
+        read(FindStep { all: true, ..find("Start") }),
+        read(FindStep { area: Some(part), ..find("Start") }),
+        read(FindStep { found: Found::Nothing, ..find("Ende") }),
+    ];
+    let g = l.run(makro(vec![steps]));
+    assert_eq!((g.done, g.hits), (Some(Done::Finished), 5));
+    let at: Vec<_> = l.clicks().into_iter().map(|c| c.1).collect();
+    assert_eq!(at, [middle(50, 60), middle(50, 60), middle(200, 60), middle(200, 60)]);
+    assert!(l.has_line("Treffer: „Start“") && l.has_line("Treffer: „Ende“"));
+}
+
+#[test]
+fn missing_text_says_what_was_there() {
+    let l = lab();
+    l.w().texts = vec![("Stopp", 50, 60)];
+    let step = |missing| read(FindStep { timeout_ms: Some(100), missing, ..find("Start") });
+    let g = l.run(makro(vec![vec![step(Missing::Skip(1)), tap(b'A'), tap(b'B'), step(Missing::Stop), tap(b'C')]]));
+    assert_eq!(g.done, Some(Done::Failed("Text nicht gefunden, Makro gestoppt.".into())));
+    assert!(l.typed() == "B" && l.clicks().is_empty());
+    assert!(l.has_line("Nicht gefunden: „Start“, am ähnlichsten „Stopp“"), "{:?}", l.w().lines);
+}
+
+#[test]
+fn text_that_flickers_is_not_gone_yet() {
+    // Jeder dritte Blick liest gar nichts, wie bei einem hüpfenden Knopf.
+    let l = lab_with(|pc, c| {
+        if let Call::Look = c {
+            let mut w = pc.w();
+            if w.user.is_none() {
+                w.texts = if w.looks % 3 == 0 { vec![] } else { vec![("Lädt", 50 + w.looks as i32 % 2, 60)] };
+            } else {
+                w.texts.clear();
+            }
+        }
+    });
+    let p = l.start(makro(vec![vec![read(FindStep { wait_for: WaitFor::Vanish, ..find("Lädt") }), tap(b'W')]]));
+    nap(500);
+    assert!(l.typed().is_empty() && l.w().looks > 6, "{} Blicke", l.w().looks);
+    // Ab jetzt bleibt er weg.
+    l.w().user = Some(Instant::now());
+    l.end(p);
+    assert_eq!(l.typed(), "W");
+}
+
+#[test]
+fn an_unread_text_is_neither_there_nor_gone() {
+    // Der Text steht die ganze Zeit da. Bleibt das Lesen aus, darf er nicht als verschwunden gelten.
+    let l = lab();
+    l.w().texts = vec![("Lädt", 50, 60)];
+    l.w().mute = 4;
+    let gone = FindStep { wait_for: WaitFor::Vanish, timeout_ms: Some(400), missing: Missing::Stop, ..find("Lädt") };
+    let g = l.run(makro(vec![vec![read(gone), tap(b'W')]]));
+    assert_eq!((g.done, l.typed().as_str()), (Some(Done::Failed("Text ist nicht verschwunden, Makro gestoppt.".into())), ""));
+    assert!(l.has_line("antwortet gerade nicht"));
+
+    // Auf einem stehenden Bild wird es weiter versucht, im Such-Schritt und im Wenn-dann.
+    let sight = Sight::Text { text: "Start".into(), area: None };
+    let cases = vec![Case { sight, found: Found::Click, run: None }];
+    for s in [read(find("Start")), branch(cases, None, Missing::Stop)] {
+        let l = lab();
+        l.w().texts = vec![("Start", 50, 60)];
+        l.w().mute = 3;
+        let g = l.run(makro(vec![vec![s]]));
+        assert_eq!((g.done, l.clicks().len()), (Some(Done::Finished), 1));
+    }
+
+    // Ganz ohne Texterkennung hört ein Such-Schritt mit einer klaren Meldung auf.
+    for wait_for in [WaitFor::Appear, WaitFor::Vanish] {
+        let l = lab();
+        l.w().blind = true;
+        let g = l.run(makro(vec![vec![read(FindStep { wait_for, timeout_ms: None, ..find("Start") }), tap(b'W')]]));
+        assert!(matches!(&g.done, Some(Done::Failed(s)) if s.contains("optische Zeichenerkennung")), "{:?}", g.done);
+        assert!(l.typed().is_empty() && l.clicks().is_empty());
+    }
+}
+
+/// Text, der sich gleich nach dem ersten Foto ändert, so wie beim langsamen Lesen.
+fn after_first_look(texts: &'static [(&'static str, i32, i32)]) -> Lab {
+    let l = lab_with(move |pc, c| {
+        if let Call::Look = c {
+            let mut w = pc.w();
+            if w.looks == 1 {
+                w.texts = texts.to_vec();
+            }
+        }
+    });
+    l.w().texts = vec![("Start", 50, 60)];
+    l
+}
+
+#[test]
+fn a_text_is_looked_at_again_before_the_click() {
+    let sight = Sight::Text { text: "Start".into(), area: None };
+    let cases = vec![Case { sight, found: Found::Click, run: None }];
+    let steps = [
+        read(FindStep { timeout_ms: Some(150), missing: Missing::Continue, ..find("Start") }),
+        branch(cases, Some(150), Missing::Continue),
+    ];
+    for s in steps {
+        // Ein Stück gewandert: Der Klick geht mit.
+        let l = after_first_look(&[("Start", 56, 64)]);
+        l.run(makro(vec![vec![s.clone()]]));
+        assert_eq!(l.clicks().into_iter().map(|c| c.1).collect::<Vec<_>>(), [middle(56, 64)]);
+        // Ganz woanders: Dann beginnt die Suche neu.
+        let l = after_first_look(&[("Start", 250, 200)]);
+        l.run(makro(vec![vec![s.clone()]]));
+        assert_eq!(l.clicks().into_iter().map(|c| c.1).collect::<Vec<_>>(), [middle(250, 200)]);
+        // Weg oder etwas anderes an seiner Stelle: Dort wird nichts angeklickt.
+        for there in [&[][..], &[("Kaufen", 50, 60)][..]] {
+            let l = after_first_look(there);
+            l.run(makro(vec![vec![s.clone()]]));
+            assert!(l.clicks().is_empty(), "{there:?} {:?}", l.clicks());
+        }
+    }
+    // Im Fenster liegt die Stelle relativ zu ihm.
+    let l = after_first_look(&[("Start", 56, 64)]);
+    l.w().win = win(1000, 500);
+    l.run(bound(makro(vec![vec![read(find("Start"))]])));
+    let (x, y) = middle(56, 64);
+    assert_eq!(l.clicks().into_iter().map(|c| c.1).collect::<Vec<_>>(), [(1000 + x, 500 + y)]);
+}
+
+#[test]
+fn branch_reads_text() {
+    let l = lab();
+    l.show(&[("a.png", 300, 200)]);
+    l.w().texts = vec![("Kaufen", 50, 60)];
+    let t = named("T", TrackMode::OnCall, vec![tap(b'T')]);
+    let sight = |text: &str, area| Sight::Text { text: text.into(), area };
+    let cases = vec![
+        Case { sight: sight("Verkaufen", None), found: Found::Click, run: None },
+        Case { sight: sight("Kaufen", Some(Area { x: 200, y: 0, w: 100, h: 100 })), found: Found::Click, run: None },
+        Case { sight: sight("Kaufen", None), found: Found::Click, run: Some(t.id.clone()) },
+        case("a.png", Found::Click, None),
+    ];
+    let mut m = makro(vec![vec![branch(cases, None, Missing::Stop)]]);
+    m.tracks.push(t);
+    let g = l.run(m);
+    assert_eq!((g.done, g.hits, l.typed().as_str()), (Some(Done::Finished), 1, "T"));
+    assert_eq!(l.clicks(), [("wiedergabe".to_string(), middle(50, 60))]);
+}
+
+// ---- Schleifen
+
+#[test]
+fn loops_repeat_their_steps() {
+    let l = lab();
+    let g = l.run(makro(vec![vec![tap(b'A'), repeat(3), tap(b'B'), repeat(2), tap(b'C'), end(), end(), tap(b'D')]]));
+    assert_eq!((g.done, l.typed().as_str()), (Some(Done::Finished), "ABCCBCCBCCD"));
+
+    // Ohne Ende gilt die Schleife bis zum Schluss, ein Ende ohne Anfang tut nichts.
+    let l = lab();
+    l.run(makro(vec![vec![end(), tap(b'A'), repeat(2), tap(b'B')]]));
+    assert_eq!(l.typed(), "ABB");
+
+    // Null Mal gibt es nicht, und eine ausgeschaltete Schleife läuft einmal durch.
+    let l = lab();
+    let mut off = vec![repeat(5), tap(b'B'), end()];
+    (off[0].enabled, off[2].enabled) = (false, false);
+    l.run(makro(vec![[vec![repeat(0), tap(b'A'), end()], off].concat()]));
+    assert_eq!(l.typed(), "AB");
+}
+
+#[test]
+fn loops_wait_before_each_lap() {
+    let l = lab();
+    let mut back = end();
+    back.delay_ms = 100;
+    let t = Timer::start();
+    l.run(makro(vec![vec![repeat(4), tap(b'A'), back]]));
+    // Vier Tasten zu mindestens 33 ms und drei Pausen, nach dem letzten Durchgang keine mehr.
+    t.within(430, 560);
+    assert_eq!(l.typed(), "AAAA");
+}
+
+#[test]
+fn a_step_can_leave_the_loop() {
+    let l = lab();
+    // Nur die innere Schleife endet.
+    let inner = vec![repeat(None), tap(b'B'), never(Missing::LeaveLoop), tap(b'X'), end()];
+    let g = l.run(makro(vec![[vec![repeat(2), tap(b'A')], inner, vec![tap(b'C'), end(), tap(b'D')]].concat()]));
+    assert_eq!((g.done, l.typed().as_str()), (Some(Done::Finished), "ABCABCD"));
+
+    // Überspringen führt nicht hinaus, sondern höchstens zum nächsten Durchgang.
+    for n in [1, 2, 900] {
+        let l = lab();
+        l.run(makro(vec![vec![repeat(3), tap(b'A'), never(Missing::Skip(n)), tap(b'X'), end(), tap(b'B')]]));
+        assert_eq!(l.typed(), "AAAB");
+    }
+
+    // Ohne Schleife geht es einfach weiter, mit einer Zeile im Protokoll.
+    let l = lab();
+    l.run(makro(vec![vec![never(Missing::LeaveLoop), tap(b'A')]]));
+    assert!(l.typed() == "A" && l.has_line("keine Schleife"));
+}
+
+#[test]
+fn a_skipped_loop_counts_as_one_step() {
+    let body = || vec![repeat(2), tap(b'X'), repeat(2), tap(b'Y'), end(), end(), tap(b'B'), tap(b'C')];
+    for (n, want) in [(0, "XYYXYYBC"), (1, "BC"), (2, "C"), (3, ""), (u32::MAX, "")] {
+        let l = lab();
+        let g = l.run(makro(vec![[vec![never(Missing::Skip(n))], body()].concat()]));
+        assert_eq!((g.done, l.typed().as_str()), (Some(Done::Finished), want), "{n}");
+    }
+    // Eine ausgeschaltete Schleife ist keine, eine ohne Ende reicht bis zum Schluss.
+    let l = lab();
+    let mut off = body();
+    (off[0].enabled, off[5].enabled) = (false, false);
+    l.run(makro(vec![[vec![never(Missing::Skip(1))], off].concat()]));
+    assert_eq!(l.typed(), "XYYBC");
+    let l = lab();
+    l.run(makro(vec![vec![never(Missing::Skip(1)), repeat(2), tap(b'X')]]));
+    assert_eq!(l.typed(), "");
+}
+
+#[test]
+fn an_empty_loop_does_not_hide_from_the_guard() {
+    let l = lab();
+    l.show(&[("a.png", 100, 100)]);
+    let mut m = endless(makro(vec![vec![see(image("a.png")), wait(5)]]));
+    let help = named("Hilfe", TrackMode::OnCall, vec![wait(1), repeat(None), end()]);
+    m.guard = Guard { on: true, tries: 2, idle_min: 0, run: Some(help.id.clone()) };
+    m.tracks.push(help);
+    let p = l.start(m);
+    until("Hilfe abgebrochen", || l.has_line("Die Hilfe kam nicht zum Ende"));
+    p.stop();
+    l.end(p);
+}
+
+#[test]
+fn a_called_track_leaves_the_loop_of_its_caller() {
+    let l = lab();
+    let t = named("T", TrackMode::OnCall, vec![tap(b'T'), never(Missing::LeaveLoop), tap(b'X')]);
+    // Eigene Schleifen des Aufgerufenen gehen vor.
+    let own = named("U", TrackMode::OnCall, vec![repeat(None), never(Missing::LeaveLoop), end(), tap(b'U')]);
+    let mut m = makro(vec![vec![repeat(None), tap(b'L'), every(1, "u", Some(&own), Missing::Continue), every(3, "t", Some(&t), Missing::Continue), end(), tap(b'E')]]);
+    m.tracks.extend([t, own]);
+    let g = l.run(m);
+    assert_eq!((g.done, l.typed().as_str()), (Some(Done::Finished), "LULULUTE"));
+}
+
+#[test]
+fn endless_loops_can_be_stopped() {
+    for body in [vec![], vec![tap(b'A')], vec![repeat(None), end()]] {
+        let l = lab();
+        let p = l.start(makro(vec![[vec![wait(1), repeat(None)], body, vec![end()]].concat()]));
+        until("im dritten Durchgang", || p.progress().lap.is_some_and(|x| x.0 >= 3 && x.1.is_none()));
+        let t = Timer::start();
+        p.stop();
+        assert_eq!(l.end(p).done, Some(Done::Stopped));
+        t.within(0, 120);
+    }
+    // Die Zeit gilt auch mitten in der Schleife.
+    let l = lab();
+    let t = Timer::start();
+    let g = l.run(seconds(makro(vec![vec![repeat(None), tap(b'A'), end()]]), 1));
+    assert_eq!((g.done, g.round, g.lap), (Some(Done::TimeUp), 1, None));
+    t.within(990, 1150);
+}
+
+// ---- Zähler
+
+#[test]
+fn counters_act_every_few_times() {
+    let l = lab();
+    let t = named("T", TrackMode::OnCall, vec![tap(b'T')]);
+    // Zwei Schritte mit demselben Namen zählen zusammen, Groß und Klein ist egal.
+    let steps = vec![tap(b'A'), every(3, "Kauf", Some(&t), Missing::Continue), every(3, " kauf", Some(&t), Missing::Continue)];
+    let mut m = count(makro(vec![steps]), 3);
+    m.tracks.push(t);
+    let g = l.run(m);
+    assert_eq!((g.done, l.typed().as_str()), (Some(Done::Finished), "AATAT"));
+    assert!(l.has_line("Zähler „Kauf“ ist bei 3"));
+
+    // Ohne Namen zählt jeder für sich.
+    let l = lab();
+    let on = |c| [vec![every(2, "", None, Missing::Skip(1)), tap(c)]].concat();
+    l.run(count(makro(vec![[on(b'A'), on(b'B')].concat()]), 4));
+    assert_eq!(l.typed(), "ABAB");
+}
+
+#[test]
+fn counters_decide_how_it_goes_on() {
+    // Das Makro ist nach dem dritten Mal regulär zu Ende.
+    let l = lab();
+    let g = l.run(endless(makro(vec![vec![tap(b'A'), every(3, "z", None, Missing::Stop), tap(b'B')]])));
+    assert_eq!((g.done, l.typed().as_str()), (Some(Done::Finished), "ABABA"));
+
+    let l = lab();
+    l.run(count(makro(vec![vec![tap(b'A'), every(2, "z", None, Missing::NextRound), tap(b'B')]]), 4));
+    assert_eq!(l.typed(), "ABAABA");
+
+    // Fünfmal zählen und dann aus der endlosen Schleife.
+    let l = lab();
+    l.run(makro(vec![vec![repeat(None), tap(b'A'), every(5, "z", None, Missing::LeaveLoop), end(), tap(b'E')]]));
+    assert_eq!(l.typed(), "AAAAAE");
+
+    let gone = Track::new("weg", TrackMode::OnCall);
+    let g = lab().run(makro(vec![vec![every(1, "z", Some(&gone), Missing::Continue)]]));
+    assert!(matches!(&g.done, Some(Done::Failed(s)) if s.contains("nicht mehr gibt")), "{:?}", g.done);
+}
+
+// ---- Live-Ansicht
+
+#[test]
+fn live_view_starts_on_a_still_screen() {
+    let l = lab();
+    l.w().texts = vec![("Stopp", 50, 60)];
+    let p = l.start(makro(vec![vec![read(FindStep { timeout_ms: None, ..find("Start") })]]));
+    until("einige Blicke", || l.w().looks > 3);
+    l.w().live = true;
+    until("etwas zu sehen", || l.w().seen.iter().any(|s| s.1.as_ref().is_some_and(|s| !s.marks.is_empty())));
+    until("danach nur noch kurz", || l.w().seen.last().is_some_and(|s| s.1.is_none()));
+    p.stop();
+    l.end(p);
+}
+
+#[test]
+fn live_view_hears_what_was_seen() {
+    let l = lab();
+    l.w().win = win(1000, 500);
+    l.show(&[("a.png", 30, 40), ("a.png", 200, 40)]);
+    l.w().texts = vec![("Stopp", 50, 100)];
+    l.w().number = Some(12.0);
+    let part = Area { x: 0, y: 0, w: 390, h: 280 };
+    let number = Case { sight: Sight::Number { area: Area { x: 10, y: 10, w: 80, h: 20 }, above: true, value: "50".into() }, found: Found::Nothing, run: None };
+    let color = Case { sight: Sight::Color { x: 390, y: 290, rgb: [0, 0, 0], tolerance: 5 }, found: Found::Nothing, run: None };
+    let quick = |s: FindStep| read(FindStep { timeout_ms: Some(0), ..s });
+    let m = bound(makro(vec![vec![
+        see(ImageStep { all: true, area: Some(part), ..image("a.png") }),
+        see(ImageStep { timeout_ms: Some(120), ..image("b.png") }),
+        quick(find("Stopp")),
+        quick(find("Start")),
+        branch(vec![number, color], Some(0), Missing::Continue),
+    ]]));
+    l.run(m.clone());
+    assert!(l.w().seen.is_empty(), "ausgeschaltet kommt nichts");
+
+    l.w().live = true;
+    l.run(m);
+    let seen = std::mem::take(&mut l.w().seen);
+    let all: Vec<&Sighting> = seen.iter().filter_map(|s| s.1.as_ref()).collect();
+    let mark = |x, y, w, h, label: &str, ok| Mark { area: Area { x, y, w, h }, label: label.into(), ok };
+    assert_eq!(all[0].area, Some(Area { x: 1000, y: 500, ..part }));
+    let two = [mark(1030, 540, N, N, "a 100 %", true), mark(1200, 540, N, N, "a 100 %", true)];
+    assert_eq!(all[0].marks, two, "in Bildschirmkoordinaten");
+    // Das zweite Bild gibt es nicht. Beim Warten ändert sich nichts, das wird nur kurz gemeldet.
+    assert!(all[1].marks.iter().all(|m| !m.ok && m.label.ends_with(", nötig 90 %")), "{:?}", all[1]);
+    assert!(seen.iter().filter(|s| s.1.is_none()).count() >= 1);
+    let rest: Vec<&Mark> = all[2..].iter().flat_map(|s| &s.marks).collect();
+    let want = [
+        mark(1050, 600, 40, 12, "„Stopp“ 100 %", true),
+        mark(1050, 600, 40, 12, "„Start“ gesucht, hier steht „Stopp“", false),
+        mark(1010, 510, 80, 20, "12, nötig ab 50", false),
+        mark(1384, 784, 13, 13, "#647E8A statt #000000", false),
+    ];
+    assert_eq!(rest, want.iter().collect::<Vec<_>>());
 }

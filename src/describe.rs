@@ -68,6 +68,22 @@ pub fn title(a: &Action) -> String {
         },
         Action::Branch(_) => tr("Wenn-dann").into(),
         Action::Notify { .. } => tr("Nachricht aufs Handy").into(),
+        Action::Find(s) => match (s.wait_for, s.found, s.all) {
+            (WaitFor::Vanish, ..) => tr("Warten, bis Text weg ist"),
+            (_, Found::Nothing, _) => tr("Auf Text warten"),
+            (_, Found::Click, false) => tr("Text anklicken"),
+            (_, Found::Click, true) => tr("Text überall anklicken"),
+            (_, Found::DoubleClick, false) => tr("Text doppelklicken"),
+            (_, Found::DoubleClick, true) => tr("Text überall doppelklicken"),
+            (_, Found::RightClick, false) => tr("Text rechtsklicken"),
+            (_, Found::RightClick, true) => tr("Text überall rechtsklicken"),
+            (_, Found::Move, false) => tr("Maus auf Text bewegen"),
+            (_, Found::Move, true) => tr("Maus über alle Stellen bewegen"),
+        }
+        .into(),
+        Action::Loop { .. } => tr("Schleife").into(),
+        Action::LoopEnd => tr("Ende der Schleife").into(),
+        Action::Count(_) => tr("Zähler").into(),
     }
 }
 
@@ -122,6 +138,17 @@ pub fn detail(a: &Action) -> String {
         },
         Action::Notify { text, .. } if text.is_empty() => tr("Noch kein Text").into(),
         Action::Notify { text, .. } => text.clone(),
+        Action::Find(s) if s.text.trim().is_empty() => tr("Noch kein Text").into(),
+        Action::Find(s) => format!("{}, {}", tf!("„{}“", s.text.trim()), wait(s.timeout_ms)),
+        Action::Loop { times: Some(n) } => lang::plural(*n as usize, "Durchgang|Durchgänge"),
+        Action::Loop { times: None } => tr("endlos").into(),
+        Action::LoopEnd => String::new(),
+        Action::Count(c) => {
+            let every = if c.every <= 1 { tr("jedes Mal").into() } else { tf!("alle {} Mal", c.every) };
+            // Der vorgeschlagene Name steht schon im Titel.
+            let own = Some(c.name.trim()).filter(|n| !n.is_empty() && *n != tr("Zähler"));
+            own.map_or(every.clone(), |n| format!("{n}, {every}"))
+        }
     }
 }
 
@@ -189,5 +216,25 @@ mod tests {
         let case = Case { sight: Sight::Color { x: 0, y: 0, rgb: [0; 3], tolerance: 0 }, found: Found::Nothing, run: None };
         let a = Action::Branch(BranchStep { cases: vec![case.clone(), case], timeout_ms: None, missing: Missing::Continue });
         assert_eq!((title(&a).as_str(), detail(&a).as_str()), ("Wenn-dann", "2 Fälle"));
+    }
+
+    #[test]
+    fn text_loop_and_counter() {
+        let mut s = FindStep {
+            text: " Start ".into(), area: None, wait_for: WaitFor::Appear, found: Found::Click, all: false,
+            timeout_ms: Some(0), missing: Missing::Stop,
+        };
+        let says = |a: Action| (title(&a), detail(&a));
+        let is = |a: Action, t: &str, d: &str| assert_eq!(says(a), (t.to_string(), d.to_string()));
+        is(Action::Find(s.clone()), "Text anklicken", "„Start“, schaut einmal nach");
+        (s.text, s.wait_for) = ("  ".into(), WaitFor::Vanish);
+        is(Action::Find(s), "Warten, bis Text weg ist", "Noch kein Text");
+        is(Action::Loop { times: Some(1) }, "Schleife", "1 Durchgang");
+        is(Action::Loop { times: Some(5) }, "Schleife", "5 Durchgänge");
+        is(Action::Loop { times: None }, "Schleife", "endlos");
+        is(Action::LoopEnd, "Ende der Schleife", "");
+        let c = |name: &str, every| Action::Count(CountStep { name: name.into(), every, run: None, then: Missing::Continue });
+        is(c("Runden", 10), "Zähler", "Runden, alle 10 Mal");
+        is(c("", 1), "Zähler", "jedes Mal");
     }
 }

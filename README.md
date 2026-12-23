@@ -3,7 +3,7 @@
 <h1 align="center">LazyLoop</h1>
 
 <p align="center"><b>A small macro recorder for Windows 11 that sees what is on the screen.</b><br>
-Record mouse and keyboard, click on images, read numbers and let several flows run at the same time.</p>
+Record mouse and keyboard, click on images and text, read numbers and let several flows run at the same time.</p>
 
 <p align="center">
 <b>English</b> ·
@@ -16,7 +16,7 @@ Record mouse and keyboard, click on images, read numbers and let several flows r
 
 ![LazyLoop with a recorded macro, its steps and an image step on the right](docs/images/en/main.jpg)
 
-You lean back, LazyLoop does the repeating. It is a single exe of about 2.5 MB, written in Rust. No installer, no account, no telemetry.
+You lean back, LazyLoop does the repeating. It is a single exe of about 2.8 MB, written in Rust. No installer, no account, no telemetry.
 
 ## What it can do
 
@@ -24,8 +24,11 @@ You lean back, LazyLoop does the repeating. It is a single exe of about 2.5 MB, 
 | --- | --- |
 | **Record and edit** | Clicks, keys, typed text, scrolling, dragging and camera turns become steps that you can change, move, copy and switch off. |
 | **Click on images** | Drag a frame around a button and LazyLoop clicks it wherever it shows up, also every match at once or in another size. |
+| **Click on text** | Type what the button says and LazyLoop clicks it, without a screenshot. It still works when the button changes its size or color. |
+| **See what it sees** | Live view draws frames around everything LazyLoop finds and shows how sure it is. You see at once why something is not clicked. |
 | **Wait for colors, read numbers** | Continue when a pixel changes its color, or when a counter reaches `500`, `10K` or `2.5M`. |
-| **Decide with If-then** | One step watches several images, colors and numbers at once and starts the flow that fits. |
+| **Decide with If-then** | One step watches several images, texts, colors and numbers at once and starts the flow that fits. |
+| **Loop and count** | Repeat just a few steps, leave the loop when an image shows up, or do something extra every tenth time. |
 | **Do two things at once** | A parallel flow keeps pressing a key every few seconds while the main flow waits for an image. Clicks never get mixed up. |
 | **Stay in one window** | Tie a macro to a program. Positions and images scale when the window has a different size, and other windows are left alone. |
 | **Get unstuck** | If the same thing is clicked again and again and nothing happens, the macro starts over or runs a flow you chose. |
@@ -42,6 +45,8 @@ You lean back, LazyLoop does the repeating. It is a single exe of about 2.5 MB, 
 | ![If-then step with a number case and an image case](docs/images/en/if-then.jpg) | ![Statistics with running time, matches and a chart of the last 14 days](docs/images/en/stats.jpg) |
 | **Help when stuck, window size, schedule** | **Eight themes, light and dark** |
 | ![Options of a macro](docs/images/en/options.jpg) | ![Settings with themes, accent colors and opacity](docs/images/en/themes.jpg) |
+| **Loops and counters** | **Live view: green is found, orange is not similar enough** |
+| ![Nested loops, a text step and a counter](docs/images/en/loops.jpg) | ![Frames around found buttons and text, with percentages](docs/images/en/live.jpg) |
 
 While a macro runs, a small pill shows what is happening and moves out of the way by itself:
 
@@ -66,13 +71,17 @@ You can change the keys in the settings. The settings also switch the language: 
 
 **Press a key in the meantime:** choose *+ Flow* next to *Main flow*, then *Parallel, runs all the time*, and add the key.
 
+**Repeat only some steps:** select them, right-click and choose *Wrap in a loop*.
+
+**Find out why something is not clicked:** click the eye on the pill while the macro runs.
+
 **Get a message:** paste a Discord webhook or a topic address from [ntfy.sh](https://ntfy.sh) in the settings. The address stays on your PC.
 
 ## Good to know
 
 - LazyLoop is made for **Windows 11**. Other versions are not tested.
 - The exe is not signed. If Windows warns you, choose *More info*, then *Run anyway*. Smart App Control blocks unsigned programs completely.
-- Reading numbers uses the text recognition built into Windows. If it is missing, LazyLoop tells you what to add.
+- Numbers and text are read by the text recognition built into Windows. If it is missing, LazyLoop tells you what to add. Very fancy lettering is easier to find as an image.
 - A program that runs as administrator can only be controlled when LazyLoop runs as administrator too.
 - If a game returns a black picture, set it to borderless window instead of full screen.
 - Some programs and games do not allow macros. Check their rules first.

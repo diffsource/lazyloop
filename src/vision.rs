@@ -605,6 +605,16 @@ pub fn find_all(f: &Frame, t: &Template, accuracy: f32) -> Vec<Hit> {
     hits.retain(|h| h.score >= accuracy.min(0.995));
     hits
 }
+
+/// Wie `find_all`, ohne Treffer aber mit der ähnlichsten Stelle.
+pub fn find_or_best(f: &Frame, t: &Template, accuracy: f32) -> (Vec<Hit>, Option<Hit>) {
+    let mut hits = search(f, t);
+    let best = hits.first().copied();
+    hits.retain(|h| h.score >= accuracy.min(0.995));
+    let none = hits.is_empty();
+    (hits, best.filter(|_| none))
+}
+
 /// Summentabellen für Mittelwert und Streuung in konstanter Zeit.
 struct Sums {
     w: usize,

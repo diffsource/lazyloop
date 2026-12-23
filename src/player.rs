@@ -5,8 +5,9 @@ use crate::describe;
 use crate::input::{self, CharKey};
 use crate::lang::{self, tr};
 use crate::model::*;
-use crate::ocr;
+use crate::ocr::{self, Reading};
 use crate::recorder::{self, Real, Watch};
+use crate::text::{self, Page};
 use crate::vision::{self, Frame, Hit, Template};
 use crate::window::{self, Win};
 use std::borrow::Cow;
@@ -25,6 +26,8 @@ pub struct Progress {
     pub step: usize,
     /// Text zum laufenden Schritt.
     pub label: String,
+    /// Durchgang der innersten Schleife und wie viele es werden, None: endlos.
+    pub lap: Option<(u32, Option<u32>)>,
     /// Laufende Nebenabläufe.
     pub side: usize,
     /// Bediente Bild- und Farbtreffer.
@@ -68,6 +71,22 @@ pub enum Out {
     Char(char),
 }
 
+/// Eine Stelle, die ein Blick gefunden hat oder die am ähnlichsten war.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub area: Area,
+    pub label: String,
+    pub ok: bool,
+}
+
+/// Was ein Schritt gerade gesucht und gesehen hat, für die Live-Ansicht. Alles in Bildschirmkoordinaten.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sighting {
+    /// Durchsuchter Bereich, falls eingeschränkt.
+    pub area: Option<Area>,
+    pub marks: Vec<Mark>,
+}
+
 /// Verbindung nach außen. Die Methoden kommen aus mehreren Threads und dürfen nie auf den
 /// Oberflächen-Thread warten, denn der wartet beim Beenden auf die Wiedergabe.
 pub trait Host: Send + Sync + 'static {
@@ -109,9 +128,19 @@ pub trait Host: Send + Sync + 'static {
     fn resize(&self, t: &Target, w: i32, h: i32) -> bool {
         window::resize(t, w, h)
     }
-    fn number(&self, f: &Frame) -> Option<f64> {
-        ocr::read(f).map(|r| r.value)
+    fn number(&self, f: &Frame) -> Option<Reading> {
+        ocr::read(f)
     }
+    /// Sucht einen Text. `first` merkt sich, welche Fassung zuletzt geholfen hat, `go` bricht ab.
+    fn text(&self, p: &mut Page, want: &str, all: bool, first: &mut usize, go: &dyn Fn() -> bool) -> text::Seen {
+        p.find(want, all, first, go)
+    }
+    /// Ist die Live-Ansicht an? Nur dann kommen Meldungen über `saw`.
+    fn live(&self) -> bool {
+        false
+    }
+    /// Neuer Stand eines Schritts oder Falls, er ersetzt den alten. None: Es ist alles wie eben.
+    fn saw(&self, _key: usize, _s: Option<Sighting>) {}
     /// Nachricht aufs Handy, das Foto ist ein fertiges PNG.
     fn message(&self, _text: String, _photo: Option<Vec<u8>>) {}
 }
@@ -163,6 +192,7 @@ impl Player {
             tally: Mutex::new(Tally::default()),
             arb: Arbiter::default(),
             held: Mutex::new(Held::default()),
+            counts: Mutex::new(HashMap::new()),
             gate: Mutex::new(Gate::default()),
             blocked: AtomicBool::new(false),
             pauses: AtomicU32::new(0),
@@ -232,7 +262,9 @@ const SETTLE_MS: u64 = 40;
 const AFTER_CLICK: Duration = Duration::from_millis(80);
 const COLOR_REST: Duration = Duration::from_millis(30);
 /// Texterkennung kostet mehr als ein Bildvergleich.
-const NUMBER_REST: Duration = Duration::from_millis(250);
+const READ_REST: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 250 });
+/// Ab dieser Ähnlichkeit zeigt die Live-Ansicht, wo ein gesuchtes Bild am ehesten sein könnte.
+const ALMOST: f32 = 0.5;
 const SIZES: [f32; 4] = [0.9, 1.1, 0.8, 1.25];
 /// Ein Bild in anderer Größe sieht nie genau gleich aus, dafür gibt es etwas Nachsicht.
 pub const FIT_SLACK: f32 = 0.07;
@@ -400,6 +432,8 @@ enum End {
     /// Eine Pause hat eine zusammenhängende Geste unterbrochen.
     Broken,
     NextRound,
+    /// Hinter der innersten Schleife weitermachen.
+    Leave,
     /// Ein aufgerufener Ablauf will, dass der Aufrufer von vorn beginnt.
     Again,
     /// Es hing fest: alles von vorn, auch die Aufrufer.
@@ -421,6 +455,8 @@ struct Shared {
     tally: Mutex<Tally>,
     arb: Arbiter,
     held: Mutex<Held>,
+    /// Stand der Zähler je Name.
+    counts: Mutex<HashMap<String, u32>>,
     gate: Mutex<Gate>,
     /// Gibt es überhaupt etwas, das eine Pause auslösen kann?
     guarded: bool,
@@ -506,6 +542,11 @@ impl Shared {
             strict: None,
             lag: Duration::ZERO,
             level: 0,
+            loops: 0,
+            sheens: HashMap::new(),
+            proof: vec![],
+            blind: false,
+            shown: None,
             pics: HashMap::new(),
             rest: HashMap::new(),
             seed: (self.started.elapsed().as_nanos() as u64 ^ (me as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1,
@@ -840,6 +881,66 @@ struct Streak {
 /// Stand der Dinge bei einem Blick auf den Bildschirm: Mausvergabe und Pausen.
 type Seen = (u64, u32);
 
+/// Treffer und ohne Treffer die ähnlichste Stelle samt dem, was dort steht.
+type Spots = (Vec<Hit>, Option<(Hit, String)>);
+
+fn spot_of(h: &Hit) -> Area {
+    Area { x: h.x, y: h.y, w: h.w, h: h.h }
+}
+
+/// Sieht die Stelle noch aus wie eben? Ein paar flackernde Punkte zählen nicht.
+fn calm(a: &Frame, b: &Frame) -> bool {
+    let other = a.px.chunks_exact(4).zip(b.px.chunks_exact(4)).filter(|(p, q)| (0..3).any(|i| p[i].abs_diff(q[i]) > 32)).count();
+    (a.w, a.h) == (b.w, b.h) && other * 20 <= a.w * a.h
+}
+
+/// Wonach gesucht wird.
+#[derive(Clone, Copy)]
+enum What<'a> {
+    Image { file: &'a str, accuracy: f32, any_size: bool },
+    Text(&'a str),
+}
+
+impl<'a> What<'a> {
+    fn name(self) -> &'a str {
+        match self {
+            What::Image { file, .. } => file,
+            What::Text(t) => t,
+        }
+    }
+    /// Für Protokoll und Live-Ansicht.
+    fn shown(self) -> String {
+        match self {
+            What::Image { file, .. } => file.trim_end_matches(".png").into(),
+            What::Text(t) => tf!("„{}“", t),
+        }
+    }
+}
+
+/// Ein Schritt, der etwas sucht und dann damit umgeht, egal ob Bild oder Text.
+#[derive(Clone, Copy)]
+struct Hunt<'a> {
+    what: What<'a>,
+    area: Option<Area>,
+    wait_for: WaitFor,
+    found: Found,
+    offset: (i32, i32),
+    all: bool,
+    timeout_ms: Option<u64>,
+    missing: Missing,
+    /// Adresse des Schritts.
+    key: usize,
+}
+
+/// Eine laufende Schleife.
+struct Lap {
+    start: usize,
+    end: usize,
+    /// Der wievielte Durchgang das ist.
+    n: u32,
+    of: Option<u32>,
+}
+
 struct Run<'a> {
     sh: &'a Shared,
     me: usize,
@@ -852,6 +953,16 @@ struct Run<'a> {
     /// Summe aller Pausen. Die eigene Uhr steht währenddessen still.
     lag: Duration,
     level: u32,
+    /// Offene Schleifen, auch die der Aufrufer.
+    loops: usize,
+    /// Je Text die Fassung, in der er zuletzt zu lesen war.
+    sheens: HashMap<String, usize>,
+    /// Ausschnitte zu den letzten Texttreffern, für den Vergleich kurz vor dem Klick.
+    proof: Vec<Option<Frame>>,
+    /// Beim letzten Lesen gab es gar keine Texterkennung.
+    blind: bool,
+    /// Schritt, dessen letzter Blick in der Live-Ansicht steht.
+    shown: Option<usize>,
     pics: HashMap<String, Picture>,
     /// Frühester nächster Blick je Schritt.
     rest: HashMap<usize, Instant>,
@@ -898,7 +1009,7 @@ impl<'a> Run<'a> {
                 lock(&self.sh.tally).rounds += 1;
             }
             match r {
-                Ok(()) | Err(End::NextRound | End::Again | End::Broken | End::Fresh) => {}
+                Ok(()) | Err(End::NextRound | End::Leave | End::Again | End::Broken | End::Fresh) => {}
                 Err(End::Over) => return,
                 Err(End::Fail(s)) => {
                     let s = if self.me > 0 && !t.name.is_empty() { format!("{}: {s}", t.name) } else { s };
@@ -929,24 +1040,83 @@ impl<'a> Run<'a> {
     }
 
     fn round(&mut self, t: &'a Track) -> Result<(), End> {
+        let outer = self.loops;
+        let r = self.steps(t);
+        self.loops = outer;
+        if self.lead && self.level == 0 {
+            lock(&self.sh.progress).lap = None;
+        }
+        r
+    }
+
+    fn steps(&mut self, t: &'a Track) -> Result<(), End> {
+        let (blocks, outer) = (loops(&t.steps), self.loops);
+        let mut open: Vec<Lap> = vec![];
         let mut i = 0usize;
-        while let Some(s) = t.steps.get(i) {
+        loop {
+            // Am Ende einer Schleife zurück an ihren Anfang, bis sie oft genug lief.
+            while let Some(l) = open.last_mut().filter(|l| i >= l.end) {
+                if l.of.is_some_and(|n| l.n >= n) {
+                    open.pop();
+                    continue;
+                }
+                l.n = l.n.saturating_add(1);
+                if self.lead && self.level == 0 {
+                    lock(&self.sh.progress).lap = Some((l.n, l.of));
+                    self.dirty = true;
+                }
+                let (back, end) = (l.start + 1, l.end);
+                let delay = t.steps.get(end).filter(|s| s.enabled).map_or(0, |s| s.delay_ms);
+                self.pause(delay)?;
+                // Eine Schleife ohne Pausen soll den PC nicht fluten. In einer leeren achtet sonst niemand aufs Festhängen.
+                self.sleep(1)?;
+                self.idle()?;
+                i = back;
+            }
+            self.loops = outer + open.len();
+            let Some(s) = t.steps.get(i) else { return Ok(()) };
             let mut skip = 0;
             if s.enabled {
                 if self.lead {
                     let mut p = lock(&self.sh.progress);
-                    p.label = describe::title(&s.action);
+                    if !s.is_loop() {
+                        p.label = describe::title(&s.action);
+                    }
                     if self.level == 0 {
                         p.step = i;
+                        p.lap = open.last().map(|l| (l.n, l.of));
                     }
                     self.dirty = true;
                 }
                 self.pause(s.delay_ms)?;
-                skip = self.step(&s.action)?;
+                match self.step(&s.action) {
+                    // Gehört die Schleife dem Aufrufer, geht es dort weiter.
+                    Err(End::Leave) => match open.pop() {
+                        Some(l) => {
+                            i = l.end.saturating_add(1);
+                            continue;
+                        }
+                        None => return Err(End::Leave),
+                    },
+                    r => skip = r?,
+                }
+                if let Action::Loop { times } = s.action {
+                    if let Some(b) = blocks.iter().find(|b| b.0 == i) {
+                        open.push(Lap { start: i, end: b.1, n: 1, of: times.map(|n| n.max(1)) });
+                    }
+                }
             }
-            i = i.saturating_add(skip as usize).saturating_add(1);
+            // Überspringen führt nie in eine Schleife hinein, sie zählt als ein Schritt, und aus der eigenen nicht hinaus.
+            let stop = open.last().map_or(t.steps.len(), |l| l.end);
+            i += 1;
+            for _ in 0..skip {
+                if i >= stop {
+                    break;
+                }
+                i = blocks.iter().find(|b| b.0 == i && t.steps[i].enabled).map_or(i, |b| b.1).saturating_add(1);
+            }
+            i = i.min(stop);
         }
-        Ok(())
     }
 
     // ---- Zeit und Pausen
@@ -1331,9 +1501,38 @@ impl<'a> Run<'a> {
                 let extra = self.random(*random_ms);
                 self.pause(ms.saturating_add(extra))?;
             }
-            Action::Image(s) => return self.image(s),
+            Action::Image(s) => {
+                self.load(&s.file)?;
+                return self.hunt(&Hunt {
+                    what: What::Image { file: &s.file, accuracy: s.accuracy, any_size: s.any_size },
+                    area: s.area,
+                    wait_for: s.wait_for,
+                    found: s.found,
+                    offset: s.offset,
+                    all: s.all,
+                    timeout_ms: s.timeout_ms,
+                    missing: s.missing,
+                    key: address(s),
+                });
+            }
+            Action::Find(s) => {
+                return self.hunt(&Hunt {
+                    what: What::Text(&s.text),
+                    area: s.area,
+                    wait_for: s.wait_for,
+                    found: s.found,
+                    offset: (0, 0),
+                    all: s.all,
+                    timeout_ms: s.timeout_ms,
+                    missing: s.missing,
+                    key: address(s),
+                });
+            }
             Action::Color(s) => return self.color(s),
             Action::Branch(s) => return self.branch(s),
+            Action::Count(s) => return self.count_up(s),
+            // Darum kümmert sich `steps`.
+            Action::Loop { .. } | Action::LoopEnd => {}
             Action::Notify { text, shot } => {
                 if self.sh.settings.phone.url.is_empty() {
                     self.sh.note("nachricht", || tr("Nachricht nicht geschickt, in den Einstellungen fehlt die Adresse").into());
@@ -1472,12 +1671,53 @@ impl<'a> Run<'a> {
                 Area { x, y, ..a }
             }
         };
-        let Some(mut f) = self.sh.host.look(a) else { return Ok(None) };
-        (f.x, f.y) = room.rel(f.x, f.y);
-        if f.w * f.h >= 10_000 && f.is_black() {
+        let f = self.snap(a);
+        if f.as_ref().is_some_and(|f| f.w * f.h >= 10_000 && f.is_black()) {
             self.sh.note("schwarz", || tr("Der Bildschirm ist komplett schwarz. Stell das Spiel auf randloses Fenster statt Vollbild.").into());
         }
-        Ok(Some(f))
+        Ok(f)
+    }
+
+    /// Foto von `a` auf dem Bildschirm, danach relativ zum Fenster in `self.view`.
+    fn snap(&self, a: Area) -> Option<Frame> {
+        let mut f = self.sh.host.look(a)?;
+        (f.x, f.y) = self.view.rel(f.x, f.y);
+        Some(f)
+    }
+
+    /// Text zu lesen dauert, bis zum Klick kann alles anders aussehen. Deshalb vorher ein frischer Blick
+    /// auf die Fundstellen: Hat sich dort etwas geändert, wird nur diese Stelle neu gelesen.
+    /// Übrig bleibt, was noch da ist.
+    fn still_there(&mut self, what: What, hits: Vec<Hit>) -> Result<Vec<Hit>, End> {
+        let What::Text(want) = what else { return Ok(hits) };
+        let proof = std::mem::take(&mut self.proof);
+        self.with(LOOK, |r| {
+            let mut out: Vec<Hit> = vec![];
+            for (n, h) in hits.into_iter().enumerate() {
+                let Some(Some(was)) = proof.get(n) else {
+                    out.push(h);
+                    continue;
+                };
+                // Ringsum etwas Luft, falls der Text ein Stück gewandert ist.
+                let d = h.h.clamp(8, 60);
+                let around = Area { x: h.x.saturating_sub(d), y: h.y.saturating_sub(d), w: h.w.saturating_add(2 * d), h: h.h.saturating_add(2 * d) };
+                r.view = r.room()?;
+                let around = match r.view.0 {
+                    Some(w) => overlap(around, w.area.w, w.area.h),
+                    None => Some(around),
+                };
+                let (x, y) = around.map_or((0, 0), |a| r.view.abs(a.x, a.y));
+                let Some(now) = around.and_then(|a| r.snap(Area { x, y, ..a })) else { continue };
+                if now.crop(spot_of(&h)).is_some_and(|n| calm(was, &n)) {
+                    out.push(h);
+                    continue;
+                }
+                let new = r.read(&mut Page::new(Cow::Owned(now)), want, false)?.and_then(|s| s.0.into_iter().next());
+                let known = |h: &Hit| out.iter().any(|o| (o.x - h.x).abs() < o.w && (o.y - h.y).abs() < o.h);
+                out.extend(new.filter(|h| !known(h)));
+            }
+            Ok(out)
+        })
     }
 
     fn load(&mut self, file: &str) -> Result<(), End> {
@@ -1489,11 +1729,42 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
+    /// Alle Treffer auf diesem Foto und ohne Treffer die ähnlichste Stelle samt dem, was dort steht.
+    /// None: Windows hat den Text nicht gelesen, das heißt weder ja noch nein.
+    fn spot(&mut self, page: &mut Page, what: What, all: bool) -> Result<Option<Spots>, End> {
+        match what {
+            What::Image { file, accuracy, any_size } => {
+                let (hits, near) = self.seek(page.frame(), file, accuracy, any_size)?;
+                Ok(Some((hits, near.map(|h| (h, String::new())))))
+            }
+            What::Text(want) => self.read(page, want, all),
+        }
+    }
 
+    fn read(&mut self, page: &mut Page, want: &str, all: bool) -> Result<Option<Spots>, End> {
+        let sh = self.sh;
+        let first = self.sheens.entry(want.into()).or_default();
+        let s = sh.host.text(page, want, all, first, &|| sh.check().is_ok());
+        sh.check()?;
+        self.blind = s.blind;
+        if s.unsure {
+            let why = if s.blind { text::NO_READER } else { text::SILENT };
+            sh.note(why, || tr(why).into());
+            return Ok(None);
+        }
+        if s.hits.is_empty() {
+            sh.note(&format!("fehlt text {want}"), || match &s.near {
+                Some((_, there)) => tf!("Nicht gefunden: „{}“, am ähnlichsten „{}“", want, there),
+                None => tf!("Nicht gefunden: „{}“", want),
+            });
+        }
+        self.proof = s.hits.iter().map(|h| page.frame().crop(spot_of(h))).collect();
+        Ok(Some((s.hits, s.near)))
+    }
 
-    /// Alle Treffer eines geladenen Bilds, auf Wunsch auch in anderen Größen.
-    fn seek(&mut self, f: &Frame, file: &str, accuracy: f32, any_size: bool) -> Result<Vec<Hit>, End> {
-        let Some(p) = self.pics.get_mut(file) else { return Ok(vec![]) };
+    /// Alle Treffer eines geladenen Bilds, auf Wunsch auch in anderen Größen, sonst die ähnlichste Stelle.
+    fn seek(&mut self, f: &Frame, file: &str, accuracy: f32, any_size: bool) -> Result<(Vec<Hit>, Option<Hit>), End> {
+        let Some(p) = self.pics.get_mut(file) else { return Ok((vec![], None)) };
         let fits = match (self.sh.m.fit, self.view.0) {
             (Some(x), Some(w)) => x.sizes(p.sizes[0].made, w.area.w, w.area.h),
             _ => vec![],
@@ -1515,21 +1786,59 @@ impl<'a> Run<'a> {
         }
         let n = if any_size { p.sizes.len() } else { 1 + p.fits.1 };
         let first = if p.last < n { p.last } else { 0 };
+        let mut near: Option<Hit> = None;
         for i in std::iter::once(first).chain((0..n).filter(|i| *i != first)) {
             self.sh.check()?;
             let slack = if i > 0 && p.fits.1 > 0 { FIT_SLACK } else { 0.0 };
-            let hits = vision::find_all(f, &p.sizes[i], (accuracy - slack).max(accuracy.min(0.5)));
+            let (hits, best) = vision::find_or_best(f, &p.sizes[i], (accuracy - slack).max(accuracy.min(0.5)));
             if !hits.is_empty() {
                 p.last = i;
-                return Ok(hits);
+                return Ok((hits, None));
             }
+            near = near.into_iter().chain(best).max_by(|a, b| a.score.total_cmp(&b.score));
         }
-        let t = &p.sizes[0];
-        self.sh.note(&format!("fehlt {file}"), || match vision::best(f, t) {
+        self.sh.note(&format!("fehlt {file}"), || match near {
             Some(b) => tf!("Nicht gefunden: {}, am ähnlichsten {} (nötig {})", file, grade(b.score), grade(accuracy)),
             None => tf!("Nicht gefunden: {}", file),
         });
-        Ok(vec![])
+        Ok((vec![], near))
+    }
+
+    /// Zeigt in der Live-Ansicht, was dieser Blick gesehen hat.
+    fn show(&mut self, key: usize, what: What, area: Option<Area>, hits: &[Hit], near: &Option<(Hit, String)>) {
+        self.shown = self.sh.host.live().then_some(key);
+        if self.shown.is_none() {
+            return;
+        }
+        let place = |h: &Hit| {
+            let (x, y) = self.view.abs(h.x, h.y);
+            Area { x, y, w: h.w, h: h.h }
+        };
+        let pct = |v: f32| lang::percent(v.clamp(0.0, 1.0));
+        let name = what.shown();
+        let mut marks: Vec<Mark> =
+            hits.iter().map(|h| Mark { area: place(h), label: format!("{name} {}", pct(h.score)), ok: true }).collect();
+        if let Some((h, there)) = near.as_ref().filter(|n| hits.is_empty() && n.0.score >= ALMOST) {
+            let label = match what {
+                What::Image { accuracy, .. } => tf!("{} {}, nötig {}", name, pct(h.score), pct(accuracy)),
+                What::Text(_) => tf!("{} gesucht, hier steht „{}“", name, there),
+            };
+            marks.push(Mark { area: place(h), label, ok: false });
+        }
+        self.report(key, area, marks);
+    }
+
+    /// `area` ist ein Bereich aus dem Makro.
+    fn report(&self, key: usize, area: Option<Area>, marks: Vec<Mark>) {
+        let area = area.and_then(|a| match self.view.0 {
+            Some(w) => overlap(self.view.fit_area(a), w.area.w, w.area.h),
+            None => Some(a),
+        });
+        let area = area.map(|a| {
+            let (x, y) = self.view.abs(a.x, a.y);
+            Area { x, y, ..a }
+        });
+        let _ = catch_unwind(AssertUnwindSafe(|| self.sh.host.saw(key, Some(Sighting { area, marks }))));
     }
 
     /// Klickt die Treffer der Reihe nach an, die Maussperre muss gehalten sein. Ergebnis: die
@@ -1561,53 +1870,79 @@ impl<'a> Run<'a> {
     }
 
     /// Zählt und protokolliert bediente Treffer.
-    fn count(&mut self, file: &str, hits: &[Hit], found: Found) {
+    fn count(&mut self, what: What, hits: &[Hit], found: Found) {
         self.sh.hit(hits.len() as u32);
         if let Some(h) = hits.first() {
-            *lock(&self.sh.tally).pics.entry(file.into()).or_default() += hits.len() as u32;
-            self.same_again(file, h.center(), matches!(found, Found::Click | Found::DoubleClick | Found::RightClick));
+            if let What::Image { file, .. } = what {
+                *lock(&self.sh.tally).pics.entry(file.into()).or_default() += hits.len() as u32;
+            }
+            self.same_again(what.name(), h.center(), matches!(found, Found::Click | Found::DoubleClick | Found::RightClick));
             let (x, y) = h.center();
             let more = if hits.len() > 1 { tf!(" und {} weitere", hits.len() - 1) } else { String::new() };
-            self.sh.log(|| tf!("Treffer: {}, Güte {}, bei {}, {}{}", file, grade(h.score), x, y, more));
+            let name = if let What::Text(_) = what { what.shown() } else { what.name().into() };
+            self.sh.log(|| tf!("Treffer: {}, Güte {}, bei {}, {}{}", name, grade(h.score), x, y, more));
         }
     }
 
-    /// Ein Blick für einen Bild-Schritt. None: kein Bild bekommen oder unverändert seit `last`.
-    fn look(&mut self, s: &ImageStep, last: &mut Option<Frame>) -> Result<Option<Vec<Hit>>, End> {
+    /// Ein Blick für einen Such-Schritt. None: kein Foto bekommen oder unverändert seit `last`.
+    fn look(&mut self, s: &Hunt, last: &mut Option<Frame>) -> Result<Option<Vec<Hit>>, End> {
         self.with(LOOK, |r| {
             let began = Instant::now();
             let f = r.shoot(s.area)?;
-            let same = |f: &Frame| last.as_ref().is_some_and(|l| (l.x, l.y, l.w, l.h) == (f.x, f.y, f.w, f.h) && l.px == f.px);
+            // Wird die Live-Ansicht mittendrin eingeschaltet, sollen ihre Rahmen sofort kommen.
+            let live = r.sh.host.live();
+            let news = live && r.shown != Some(s.key);
+            let same = |f: &Frame| !news && last.as_ref().is_some_and(|l| (l.x, l.y, l.w, l.h) == (f.x, f.y, f.w, f.h) && l.px == f.px);
             let hits = match f {
                 // Gleiches Bild, gleiches Ergebnis: das spart beim langen Warten fast die ganze Rechenzeit.
                 Some(f) if !same(&f) => {
-                    let mut hits = r.seek(&f, &s.file, s.accuracy, s.any_size)?;
-                    if hits.is_empty() {
-                        r.gone(&s.file, s.area);
-                    }
-                    if !s.all {
-                        hits.truncate(1);
-                    }
-                    *last = Some(f);
-                    Some(hits)
+                    let mut page = Page::new(Cow::Owned(f));
+                    let found = r.spot(&mut page, s.what, s.all)?;
+                    // Was nicht gelesen wurde, muss auch auf demselben Bild noch einmal versucht werden.
+                    *last = found.is_some().then(|| page.into_frame());
+                    found.map(|(mut hits, near)| {
+                        if hits.is_empty() {
+                            r.gone(s.what.name(), s.area);
+                        }
+                        if !s.all {
+                            hits.truncate(1);
+                        }
+                        r.show(s.key, s.what, s.area, &hits, &near);
+                        hits
+                    })
                 }
-                _ => None,
+                Some(_) => {
+                    if live {
+                        r.sh.host.saw(s.key, None);
+                    }
+                    None
+                }
+                None => None,
             };
-            r.set_rest(address(s), began, r.interval());
+            let least = if let What::Text(_) = s.what { r.interval().max(READ_REST) } else { r.interval() };
+            r.set_rest(s.key, began, least);
             Ok(hits)
         })
     }
 
-    fn image(&mut self, s: &ImageStep) -> Result<u32, End> {
-        self.load(&s.file)?;
+    fn hunt(&mut self, s: &Hunt) -> Result<u32, End> {
         let t0 = self.now();
-        let mut last = None;
+        let (mut last, mut blank) = (None, false);
         loop {
-            self.wait_rest(address(s))?;
+            self.wait_rest(s.key)?;
             let seen = self.seen();
             let done = match self.look(s, &mut last)? {
+                None if self.blind && matches!(s.what, What::Text(_)) => return Err(End::Fail(tr(text::NO_READER).into())),
                 None => false,
-                Some(h) if s.wait_for == WaitFor::Vanish => h.is_empty(),
+                // Die Texterkennung übersieht auch mal ein Wort, deshalb zählt erst der zweite leere Blick.
+                Some(h) if s.wait_for == WaitFor::Vanish && h.is_empty() && matches!(s.what, What::Text(_)) && !blank => {
+                    (last, blank) = (None, true);
+                    continue;
+                }
+                Some(h) if s.wait_for == WaitFor::Vanish => {
+                    blank = false;
+                    h.is_empty()
+                }
                 Some(h) if h.is_empty() => false,
                 Some(h) => {
                     let ok = self.react(s, h, seen)?;
@@ -1624,16 +1959,18 @@ impl<'a> Run<'a> {
             }
             self.idle()?;
         }
-        self.missing(s.missing, match s.wait_for {
-            WaitFor::Appear => tr("Bild nicht gefunden, Makro gestoppt."),
-            WaitFor::Vanish => tr("Bild ist nicht verschwunden, Makro gestoppt."),
+        self.missing(s.missing, match (s.what, s.wait_for) {
+            (What::Image { .. }, WaitFor::Appear) => tr("Bild nicht gefunden, Makro gestoppt."),
+            (What::Image { .. }, WaitFor::Vanish) => tr("Bild ist nicht verschwunden, Makro gestoppt."),
+            (What::Text(_), WaitFor::Appear) => tr("Text nicht gefunden, Makro gestoppt."),
+            (What::Text(_), WaitFor::Vanish) => tr("Text ist nicht verschwunden, Makro gestoppt."),
         })
     }
 
-    /// false: das Bild ist inzwischen weg.
-    fn react(&mut self, s: &ImageStep, hits: Vec<Hit>, seen: Seen) -> Result<bool, End> {
+    /// false: das Gesuchte ist inzwischen weg.
+    fn react(&mut self, s: &Hunt, hits: Vec<Hit>, seen: Seen) -> Result<bool, End> {
         if s.found == Found::Nothing {
-            self.count(&s.file, &hits, s.found);
+            self.count(s.what, &hits, s.found);
             return Ok(true);
         }
         self.with(MOUSE, |r| {
@@ -1644,10 +1981,11 @@ impl<'a> Run<'a> {
             } else {
                 hits
             };
-            let served = if hits.is_empty() { None } else { r.serve(&s.file, &hits, s.found, s.offset)? };
+            let hits = r.still_there(s.what, hits)?;
+            let served = if hits.is_empty() { None } else { r.serve(s.what.name(), &hits, s.found, s.offset)? };
             if let Some(served) = &served {
-                r.count(&s.file, served, s.found);
-                r.set_rest(address(s), Instant::now(), AFTER_CLICK);
+                r.count(s.what, served, s.found);
+                r.set_rest(s.key, Instant::now(), AFTER_CLICK);
             }
             Ok(served.is_some())
         })
@@ -1659,8 +1997,7 @@ impl<'a> Run<'a> {
             self.wait_rest(address(s))?;
             let began = Instant::now();
             let f = self.shoot(Some(around(s.x, s.y)))?;
-            let (x, y) = self.view.fit((s.x, s.y));
-            let there = f.and_then(|f| f.mean3(x, y)).is_some_and(|c| vision::color_near(c, s.rgb, s.tolerance));
+            let there = f.is_some_and(|f| self.tint(address(s), &f, (s.x, s.y), s.rgb, s.tolerance));
             self.set_rest(address(s), began, COLOR_REST);
             if there == (s.wait_for == WaitFor::Appear) {
                 if there {
@@ -1677,6 +2014,21 @@ impl<'a> Run<'a> {
             WaitFor::Appear => tr("Farbe nicht gefunden, Makro gestoppt."),
             WaitFor::Vanish => tr("Farbe ist nicht verschwunden, Makro gestoppt."),
         })
+    }
+
+    /// Hat der Punkt aus dem Makro auf diesem Foto die gesuchte Farbe?
+    fn tint(&self, key: usize, f: &Frame, at: (i32, i32), rgb: [u8; 3], tolerance: u8) -> bool {
+        let (x, y) = self.view.fit(at);
+        let Some(c) = f.mean3(x, y) else { return false };
+        let ok = vision::color_near(c, rgb, tolerance);
+        if self.sh.host.live() {
+            let hex = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
+            let label = if ok { hex(c) } else { tf!("{} statt {}", hex(c), hex(rgb)) };
+            let (x, y) = self.view.abs(x, y);
+            let area = Area { x: x.saturating_sub(6), y: y.saturating_sub(6), w: 13, h: 13 };
+            self.report(key, None, vec![Mark { area, label, ok }]);
+        }
+        ok
     }
 
     fn count_color(&self, x: i32, y: i32, [r, g, b]: [u8; 3]) {
@@ -1782,8 +2134,41 @@ impl<'a> Run<'a> {
             Missing::Continue => Ok(0),
             Missing::Skip(n) => Ok(n),
             Missing::NextRound => Err(End::NextRound),
+            Missing::LeaveLoop if self.loops > 0 => Err(End::Leave),
+            Missing::LeaveLoop => {
+                self.sh.note("keine schleife", || tr("Hier läuft keine Schleife, die man verlassen könnte, es geht einfach weiter").into());
+                Ok(0)
+            }
             Missing::Stop => Err(End::Fail(text.into())),
         }
+    }
+
+    // ---- Zähler
+
+    fn count_up(&mut self, s: &'a CountStep) -> Result<u32, End> {
+        let sh = self.sh;
+        // Ohne Namen zählt jeder Schritt für sich.
+        let name = s.name.trim();
+        let key = if name.is_empty() { format!("#{}", address(s)) } else { name.to_lowercase() };
+        let every = s.every.max(1);
+        {
+            let mut c = lock(&sh.counts);
+            let n = c.entry(key).or_default();
+            *n += 1;
+            if *n < every {
+                return Ok(0);
+            }
+            *n = 0;
+        }
+        sh.log(|| tf!("Zähler „{}“ ist bei {}", name, every));
+        if let Some(id) = &s.run {
+            self.call(id)?;
+        }
+        if s.then == Missing::Stop {
+            sh.finish(Done::Finished);
+            return Err(End::Over);
+        }
+        self.missing(s.then, "")
     }
 
     // ---- Wenn-dann
@@ -1824,34 +2209,46 @@ impl<'a> Run<'a> {
             area = area.zip(sight_area(&c.sight)).map(|(a, b)| union(a, b));
         }
         let images = b.cases.iter().any(|c| matches!(c.sight, Sight::Image { .. }));
-        let numbers = b.cases.iter().any(|c| matches!(c.sight, Sight::Number { .. }));
+        let reads = b.cases.iter().any(|c| matches!(c.sight, Sight::Number { .. } | Sight::Text { .. }));
         let job = |r: &mut Self| {
             let began = Instant::now();
             let mut out = None;
             if let Some(f) = r.shoot(area)? {
                 let view = r.view;
+                // Fälle mit demselben Bereich teilen sich, was schon gelesen ist.
+                let mut pages: Vec<(Option<Area>, Page)> = vec![];
                 for (n, c) in b.cases.iter().enumerate() {
                     let hits = match &c.sight {
                         Sight::Color { x, y, rgb, tolerance } => {
-                            let (x, y) = view.fit((*x, *y));
-                            f.mean3(x, y).is_some_and(|c| vision::color_near(c, *rgb, *tolerance)).then(Vec::new)
+                            r.tint(address(c), &f, (*x, *y), *rgb, *tolerance).then(Vec::new)
                         }
                         // Erst ein zweiter Blick mit demselben Ergebnis zählt, eine laufende Animation liest sich leicht falsch.
                         Sight::Number { area, above, value } => {
-                            let first = f.crop(view.fit_area(*area)).is_some_and(|p| r.compares(&p, *above, value));
-                            (first && r.shoot(Some(*area))?.is_some_and(|p| r.compares(&p, *above, value))).then(Vec::new)
+                            let key = address(c);
+                            let first = f.crop(view.fit_area(*area)).is_some_and(|p| r.compares(key, &p, *area, *above, value));
+                            (first && r.shoot(Some(*area))?.is_some_and(|p| r.compares(key, &p, *area, *above, value))).then(Vec::new)
                         }
-                        Sight::Image { file, accuracy, area } => {
-                            let part = match area {
-                                None => Some(Cow::Borrowed(&f)),
-                                Some(a) => f.crop(view.fit_area(*a)).map(Cow::Owned),
-                            };
-                            let mut hits = part.map_or(Ok(vec![]), |p| r.seek(&p, file, *accuracy, false))?;
-                            if hits.is_empty() {
-                                r.gone(file, *area);
+                        Sight::Image { .. } | Sight::Text { .. } => {
+                            let (what, area) = prey(&c.sight);
+                            if !pages.iter().any(|p| p.0 == area) {
+                                let part = match area {
+                                    None => Some(Cow::Borrowed(&f)),
+                                    Some(a) => f.crop(view.fit_area(a)).map(Cow::Owned),
+                                };
+                                pages.extend(part.map(|p| (area, Page::new(p))));
                             }
-                            hits.truncate(1);
-                            (!hits.is_empty()).then_some(hits)
+                            let found = match pages.iter_mut().find(|p| p.0 == area) {
+                                Some((_, page)) => r.spot(page, what, false)?,
+                                None => Some((vec![], None)),
+                            };
+                            found.and_then(|(mut hits, near)| {
+                                if hits.is_empty() {
+                                    r.gone(what.name(), area);
+                                }
+                                hits.truncate(1);
+                                r.show(address(c), what, area, &hits, &near);
+                                (!hits.is_empty()).then_some(hits)
+                            })
                         }
                     };
                     if let Some(h) = hits {
@@ -1861,23 +2258,34 @@ impl<'a> Run<'a> {
                 }
             }
             let least = if images { r.interval() } else { COLOR_REST };
-            r.set_rest(address(b), began, if numbers { least.max(NUMBER_REST) } else { least });
+            r.set_rest(address(b), began, if reads { least.max(READ_REST) } else { least });
             Ok(out)
         };
-        if images || numbers { self.with(LOOK, job) } else { job(self) }
+        if images || reads { self.with(LOOK, job) } else { job(self) }
     }
 
     /// Steht hier eine Zahl, die mindestens so groß ist wie `value`, oder eine kleinere?
-    fn compares(&self, f: &Frame, above: bool, value: &str) -> bool {
+    fn compares(&self, key: usize, f: &Frame, area: Area, above: bool, value: &str) -> bool {
         let Some(limit) = ocr::parse(value) else {
             self.sh.note("keine zahl", || tf!("„{}“ ist keine Zahl, dieser Fall trifft nie zu", value));
             return false;
         };
-        let Some(n) = self.sh.host.number(f) else {
+        let n = self.sh.host.number(f);
+        let ok = n.as_ref().is_some_and(|n| (n.value >= limit) == above);
+        if n.is_none() {
             self.sh.note("nichts zu lesen", || tf!("Keine Zahl zu lesen bei {}, {}", f.x, f.y));
-            return false;
-        };
-        if above { n >= limit } else { n < limit }
+        }
+        if self.sh.host.live() {
+            let want = if above { tf!("nötig ab {}", value) } else { tf!("nötig unter {}", value) };
+            let label = match n {
+                Some(n) if ok => n.text,
+                Some(n) => format!("{}, {want}", n.text),
+                None => tr("Keine Zahl zu lesen").into(),
+            };
+            let (x, y) = self.view.abs(f.x, f.y);
+            self.report(key, Some(area), vec![Mark { area: Area { x, y, w: f.w as i32, h: f.h as i32 }, label, ok }]);
+        }
+        ok
     }
 
     /// Klickt den Treffer des Falls an, falls gewünscht. None: inzwischen trifft nichts mehr zu.
@@ -1898,8 +2306,12 @@ impl<'a> Run<'a> {
                 (n, hits)
             };
             let c = &b.cases[n];
-            if let (true, Sight::Image { file, .. }) = (clicks(n, &hits), &c.sight) {
-                let Some(served) = r.serve(file, &hits, c.found, (0, 0))? else { return Ok(None) };
+            if clicks(n, &hits) {
+                hits = r.still_there(prey(&c.sight).0, hits)?;
+                if hits.is_empty() {
+                    return Ok(None);
+                }
+                let Some(served) = r.serve(prey(&c.sight).0.name(), &hits, c.found, (0, 0))? else { return Ok(None) };
                 hits = served;
                 r.set_rest(address(b), Instant::now(), AFTER_CLICK);
             }
@@ -1910,7 +2322,7 @@ impl<'a> Run<'a> {
 
     fn count_case(&mut self, c: &Case, hits: &[Hit]) {
         match &c.sight {
-            Sight::Image { file, .. } => self.count(file, hits, c.found),
+            Sight::Image { .. } | Sight::Text { .. } => self.count(prey(&c.sight).0, hits, c.found),
             Sight::Color { x, y, rgb, .. } => self.count_color(*x, *y, *rgb),
             Sight::Number { above, value, .. } => {
                 self.sh.hit(1);
@@ -1925,7 +2337,7 @@ impl<'a> Run<'a> {
     fn call(&mut self, id: &str) -> Result<(), End> {
         let sh = self.sh;
         let Some(t) = sh.m.track(id) else {
-            return Err(End::Fail(tr("Ein Wenn-dann-Schritt startet einen Ablauf, den es nicht mehr gibt.").into()));
+            return Err(End::Fail(tr("Ein Schritt startet einen Ablauf, den es nicht mehr gibt.").into()));
         };
         if self.level >= MAX_CALLS {
             return Err(End::Fail(tr("Die Abläufe rufen sich im Kreis gegenseitig auf, Makro gestoppt.").into()));
@@ -1965,9 +2377,18 @@ fn around(x: i32, y: i32) -> Area {
     Area { x: x.saturating_sub(1), y: y.saturating_sub(1), w: 3, h: 3 }
 }
 
+/// Gesuchtes und Bereich eines Falls mit Bild oder Text.
+fn prey(s: &Sight) -> (What<'_>, Option<Area>) {
+    match s {
+        Sight::Image { file, accuracy, area } => (What::Image { file, accuracy: *accuracy, any_size: false }, *area),
+        Sight::Text { text, area } => (What::Text(text), *area),
+        Sight::Color { .. } | Sight::Number { .. } => (What::Text(""), None),
+    }
+}
+
 fn sight_area(s: &Sight) -> Option<Area> {
     match s {
-        Sight::Image { area, .. } => *area,
+        Sight::Image { area, .. } | Sight::Text { area, .. } => *area,
         Sight::Color { x, y, .. } => Some(around(*x, *y)),
         Sight::Number { area, .. } => Some(*area),
     }

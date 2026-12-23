@@ -57,9 +57,9 @@ enum Done {
     Point(i32, i32),
 }
 
-struct Monitor {
-    r: R,
-    scale: f32,
+pub(crate) struct Monitor {
+    pub r: R,
+    pub scale: f32,
 }
 
 /// Zustand der Auswahl, Koordinaten relativ zur linken oberen Ecke des Fotos.
@@ -310,9 +310,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
 }
 
 /// Alles in physischen Pixeln, egal wie der Aufrufer eingestellt ist.
-struct Dpi(DPI_AWARENESS_CONTEXT);
+pub(crate) struct Dpi(DPI_AWARENESS_CONTEXT);
 impl Dpi {
-    fn physical() -> Dpi {
+    pub fn physical() -> Dpi {
         Dpi(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
     }
 }
@@ -324,7 +324,7 @@ impl Drop for Dpi {
     }
 }
 
-fn monitors(origin: (i32, i32)) -> Vec<Monitor> {
+pub(crate) fn monitors(origin: (i32, i32)) -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, r: *mut RECT, out: LPARAM) -> BOOL {
         let (mut x, mut y) = (96, 96);
         let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
@@ -582,21 +582,30 @@ fn flash_image(a: Area, label: &str, k: f32) -> Option<(i32, i32, i32, i32, Vec<
     let h = a.h as f32 + 2.0 * m + head;
     let mut g = Gfx::offscreen(w as u32, h as u32, 1.0).ok()?;
     let r = R::new(m, m + head, a.w as f32, a.h as f32);
-    let width = (2.5 * k).round().max(2.0);
-    let frame = r.inset(-width);
+    let p = R::new(m, (3.0 * k).round(), pill, (28.0 * k).round());
     g.begin();
-    g.shadow(frame, 6.0 * k, 3.0 * k, 0.0, C::BLACK.a(0.55));
-    g.stroke(frame, 6.0 * k, width, green);
-    if !label.is_empty() {
-        let p = R::new(m, (3.0 * k).round(), pill, (28.0 * k).round());
-        g.fill(p, p.h / 2.0, C::hex(0x1C1C22).a(0.92));
-        g.edge(p, p.h / 2.0, C::WHITE.a(0.32), C::WHITE.a(0.08));
-        g.circle(p.x + 14.0 * k, p.cy(), 4.0 * k, green);
-        g.text(label, R::new(p.x + 24.0 * k, p.y, tw + 1.0, p.h), 13.0 * k, 600, C::WHITE.a(0.95), Al::L);
-    }
+    draw_frame(&mut g, r, Some(p).filter(|_| !label.is_empty()), label, 13.0, green, k);
     g.end().ok()?;
     let px = g.pixels().ok()?;
     Some((a.x - m as i32, a.y - (m + head) as i32, w as i32, h as i32, px))
+}
+
+pub(crate) const FRAME_WIDTH: f32 = 2.5;
+
+/// Rahmen außen um `r` und die Beschriftung daneben.
+pub(crate) fn draw_frame(g: &mut Gfx, r: R, pill: Option<R>, label: &str, size: f32, color: C, k: f32) {
+    let width = (FRAME_WIDTH * k).round().max(2.0);
+    let frame = r.inset(-width);
+    g.shadow(frame, 6.0 * k, 3.0 * k, 0.0, C::BLACK.a(0.55));
+    g.stroke(frame, 6.0 * k, width, color);
+    if let Some(p) = pill {
+        let x = p.h / 2.0;
+        g.fill(p, p.h / 2.0, C::hex(0x1C1C22).a(0.92));
+        g.edge(p, p.h / 2.0, C::WHITE.a(0.32), C::WHITE.a(0.08));
+        g.circle(p.x + x, p.cy(), 4.0 * k, color);
+        let t = R::new(p.x + x + 10.0 * k, p.y, p.w - x - 20.0 * k, p.h);
+        g.text(label, t, size * k, 600, C::WHITE.a(0.95), Al::L);
+    }
 }
 
 #[cfg(test)]

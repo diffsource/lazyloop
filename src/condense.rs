@@ -250,19 +250,23 @@ fn each_place(steps: &mut [Step], shift: &dyn Fn(&mut i32, &mut i32), area: &dyn
             }
             Action::Path { points } => points.iter_mut().for_each(|p| shift(&mut p.1, &mut p.2)),
             Action::Scroll { at: Some(p), .. } => shift(&mut p.0, &mut p.1),
-            Action::Image(ImageStep { area: Some(a), .. }) => area(a),
+            Action::Image(ImageStep { area: Some(a), .. }) | Action::Find(FindStep { area: Some(a), .. }) => area(a),
             Action::Color(c) => shift(&mut c.x, &mut c.y),
             Action::Branch(b) => {
                 for c in &mut b.cases {
                     match &mut c.sight {
-                        Sight::Image { area: Some(a), .. } | Sight::Number { area: a, .. } => area(a),
+                        Sight::Image { area: Some(a), .. } | Sight::Text { area: Some(a), .. } | Sight::Number { area: a, .. } => area(a),
                         Sight::Color { x, y, .. } => shift(x, y),
-                        Sight::Image { area: None, .. } => {}
+                        Sight::Image { area: None, .. } | Sight::Text { area: None, .. } => {}
                     }
                 }
             }
             Action::Scroll { at: None, .. }
             | Action::Image(ImageStep { area: None, .. })
+            | Action::Find(FindStep { area: None, .. })
+            | Action::Loop { .. }
+            | Action::LoopEnd
+            | Action::Count(_)
             | Action::Key { .. }
             | Action::Text { .. }
             | Action::Wait { .. }

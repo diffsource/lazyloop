@@ -3,7 +3,7 @@
 use crate::app::*;
 use crate::configs::stem;
 use crate::describe;
-use crate::doc::{broken, join_hms, new_track, split_hms};
+use crate::doc::{broken, depths, join_hms, new_track, split_hms};
 use crate::gfx::{Al, C, R};
 use crate::input;
 use crate::lang::{self, percent, plural, tr};
@@ -22,6 +22,9 @@ const SIDE_W: f32 = 208.0;
 const INSP_W: f32 = 272.0;
 const DOCK_H: f32 = 64.0;
 const ROW: f32 = 50.0;
+/// So weit rückt der Inhalt einer Schleife in der Liste ein, und so viele Stufen gibt es höchstens.
+const INDENT: f32 = 22.0;
+const DEEPEST: usize = 5;
 
 const SPEEDS: [f32; 7] = [0.5, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0];
 
@@ -40,6 +43,7 @@ mod ic {
     pub const TUNE: char = '\u{E9E9}';
     pub const SEND: char = '\u{E724}';
     pub const LIBRARY: char = '\u{E8F1}';
+    pub const FLAG: char = '\u{E7C1}';
 }
 
 /// Montag bis Sonntag, kurz.
@@ -54,6 +58,17 @@ fn mouse_buttons() -> [(&'static str, Button); 5] {
     (tr("Mitte"), Button::Middle),
     (tr("Zurück"), Button::X1),
     (tr("Vorwärts"), Button::X2),
+    ]
+}
+
+/// Was mit einem Treffer passieren kann.
+fn on_found() -> [(&'static str, Found); 5] {
+    [
+        (tr("Anklicken"), Found::Click),
+        (tr("Doppelklicken"), Found::DoubleClick),
+        (tr("Rechtsklicken"), Found::RightClick),
+        (tr("Maus hinbewegen"), Found::Move),
+        (tr("Nichts, nur warten"), Found::Nothing),
     ]
 }
 
@@ -83,6 +98,10 @@ fn look_of(a: &Action, t: &Theme) -> (char, C) {
         Action::Color(_) => (ic::PALETTE, t.purple),
         Action::Branch(_) => (ic::BRANCH, t.green),
         Action::Notify { .. } => (ic::PHONE, t.teal),
+        Action::Find(_) => (ic::SEARCH, t.purple),
+        Action::Loop { .. } => (ic::REPEAT, t.green),
+        Action::LoopEnd => (ic::UNDO, t.green),
+        Action::Count(_) => (ic::FLAG, t.green),
     }
 }
 
@@ -147,9 +166,12 @@ fn open_add_menu(ui: &mut Ui, x: f32, y: f32) {
         item(ic::TEXT, tr("Text tippen")),
         item(ic::WAIT, tr("Warten")),
         item(ic::IMAGES, tr("Bild suchen")),
+        item(ic::SEARCH, tr("Text suchen")),
         item(ic::PALETTE, tr("Farbe abwarten")),
         item(ic::NUMBER, tr("Zahl lesen")),
         item(ic::BRANCH, tr("Wenn-dann")),
+        item(ic::REPEAT, tr("Schleife")),
+        item(ic::FLAG, tr("Zähler")),
         item(ic::PHONE, tr("Nachricht aufs Handy")),
     ];
     ui.open_menu(id("addmenu", 0), x, y, items);
@@ -168,6 +190,8 @@ struct Form<'a> {
     y: f32,
     seed: usize,
     hit: u64,
+    /// Es gibt Schleifen, die man verlassen kann.
+    loops: bool,
 }
 
 impl Form<'_> {
@@ -360,17 +384,27 @@ impl Form<'_> {
         if self.number("limit", r, &mut v, 0.0, 86_400.0, 1.0, tr("s")) {
             *ms = (v * 1000.0).round().max(0.0) as u64;
         }
+        self.next(missing, otherwise, tr("Makro stoppen"));
+    }
+
+    /// Auswahl, wie es weitergeht.
+    fn next(&mut self, missing: &mut Missing, label: &str, stop: &str) {
+        const KINDS: [Missing; 5] = [Missing::Continue, Missing::Skip(1), Missing::NextRound, Missing::Stop, Missing::LeaveLoop];
         let was = match missing {
             Missing::Continue => 0,
             Missing::Skip(_) => 1,
             Missing::NextRound => 2,
             Missing::Stop => 3,
+            Missing::LeaveLoop => 4,
         };
         let mut kind = was;
-        let opts = [(tr("Einfach weitermachen"), 0), (tr("Schritte überspringen"), 1), (tr("Von vorn beginnen"), 2), (tr("Makro stoppen"), 3)];
-        self.choose("miss", otherwise, &opts, &mut kind);
+        let mut opts = vec![(tr("Einfach weitermachen"), 0), (tr("Schritte überspringen"), 1), (tr("Von vorn beginnen"), 2), (stop, 3)];
+        if self.loops || was == 4 {
+            opts.push((tr("Schleife verlassen"), 4));
+        }
+        self.choose("miss", label, &opts, &mut kind);
         if kind != was {
-            *missing = [Missing::Continue, Missing::Skip(1), Missing::NextRound, Missing::Stop][kind];
+            *missing = KINDS[kind];
         }
         if let Missing::Skip(n) = missing {
             self.label(tr("So viele Schritte überspringen"));
@@ -380,6 +414,42 @@ impl Form<'_> {
                 *n = v.round().max(1.0) as u32;
             }
         }
+    }
+
+    /// Welcher Ablauf dann einmal läuft. true: Es soll ein neuer entstehen.
+    fn run_choice(&mut self, name: &str, run: &mut Option<String>, targets: &[(String, String)]) -> bool {
+        let lost = run.as_ref().is_some_and(|r| !targets.iter().any(|t| t.0 == *r));
+        let mut names: Vec<&str> = targets.iter().map(|t| t.1.as_str()).collect();
+        names.extend([tr("Nichts, einfach weiter"), tr("Neuer Ablauf …")]);
+        let mut sel = match &run {
+            None => targets.len(),
+            Some(r) => targets.iter().position(|t| t.0 == **r).unwrap_or(targets.len() + 2),
+        };
+        if lost {
+            names.push(tr("Gelöschter Ablauf"));
+        }
+        self.label(tr("Dann startet"));
+        let r = self.row(30.0);
+        let rid = self.id(name);
+        let changed = self.ui.dropdown(rid, r, &names, &mut sel);
+        let mut fresh = false;
+        if self.mark(name, changed) {
+            if sel < targets.len() {
+                *run = Some(targets[sel].0.clone());
+            } else if sel == targets.len() {
+                *run = None;
+            } else {
+                fresh = sel == targets.len() + 1;
+            }
+        }
+        if lost {
+            let red = self.ui.t.red;
+            self.y -= 4.0;
+            let y = self.y;
+            self.note(tr("Diesen Ablauf gibt es nicht mehr. Wähl einen anderen."), red);
+            self.y = y + 46.0;
+        }
+        fresh
     }
 
     fn tolerance(&mut self, name: &str, v: &mut u8) {
@@ -961,9 +1031,12 @@ impl App {
             }
             5 => self.add(Action::Wait { ms: 1000, random_ms: 0 }),
             6 => self.cmds.push(Cmd::Pick(Pick::NewImage)),
-            7 => self.cmds.push(Cmd::Pick(Pick::NewColor)),
-            8 => self.cmds.push(Cmd::Pick(Pick::NewNumber)),
-            9 => self.add_branch(),
+            7 => self.add_find(),
+            8 => self.cmds.push(Cmd::Pick(Pick::NewColor)),
+            9 => self.cmds.push(Cmd::Pick(Pick::NewNumber)),
+            10 => self.add_branch(),
+            11 => self.add_loop(true),
+            12 => self.add_count(),
             _ => self.add_notify(),
         }
     }
@@ -1157,6 +1230,7 @@ impl App {
 
         let mut clicked = None;
         let mut menu = None;
+        let deep = depths(self.doc.steps());
         for i in 0..n {
             let row = R::new(r.x, y0 + i as f32 * ROW, r.w, ROW - 2.0);
             let dragged = self.drag.as_ref().is_some_and(|d| d.row == i);
@@ -1165,7 +1239,7 @@ impl App {
             }
             let resp = ui.hit(id("step", seed * 100_000 + i), row);
             if resp.held && self.drag.is_none() {
-                self.drag = Some(Drag { row: i, y0: ui.my, on: false, to: i });
+                self.drag = Some(Drag { row: i, y0: ui.my, on: false, to: i, alone: false });
             }
             if let Some(d) = self.drag.as_mut().filter(|d| d.row == i) {
                 if resp.held {
@@ -1174,10 +1248,16 @@ impl App {
                         if !self.doc.sel.contains(&i) {
                             self.doc.select_only(i);
                         }
+                        d.alone = self.doc.sel.len() == 1;
+                        self.doc.grab();
                     }
                     d.to = ((ui.my - y0) / ROW).round().clamp(0.0, n as f32) as usize;
                 } else if let Some(d) = self.drag.take().filter(|d| d.on) {
                     self.doc.move_selected(d.to);
+                    // Von einer ganzen Schleife bleibt nur ihr Anfang gewählt.
+                    if let Some(first) = self.doc.sel.first().copied().filter(|_| d.alone) {
+                        self.doc.select_only(first);
+                    }
                     self.again = true;
                     break;
                 }
@@ -1189,7 +1269,7 @@ impl App {
             if resp.right {
                 menu = Some(i);
             }
-            self.step_row(ui, row, i, resp.hover && !dragging, dragging && self.doc.sel.contains(&i));
+            self.step_row(ui, row, i, deep[i], resp.hover && !dragging, dragging && self.doc.sel.contains(&i));
         }
 
         if let Some(d) = self.drag.as_ref().filter(|d| d.on) {
@@ -1222,19 +1302,21 @@ impl App {
                 self.doc.select_only(i);
             }
             let flip = if self.doc.any_enabled() { item(ic::EYE_OFF, tr("Ausschalten")) } else { item(ic::EYE, tr("Einschalten")) };
-            ui.open_menu(id("stepmenu", 0), ui.mx, ui.my, vec![item(ic::COPY, tr("Duplizieren")), flip, danger(tr("Löschen"))]);
+            let all = vec![item(ic::COPY, tr("Duplizieren")), item(ic::REPEAT, tr("In Schleife packen")), flip, danger(tr("Löschen"))];
+            ui.open_menu(id("stepmenu", 0), ui.mx, ui.my, all);
         }
         match ui.take_menu(id("stepmenu", 0)) {
             Some(0) => self.doc.duplicate_selected(),
-            Some(1) => self.doc.toggle_selected(),
-            Some(2) => {
+            Some(1) => self.add_loop(false),
+            Some(2) => self.doc.toggle_selected(),
+            Some(3) => {
                 self.doc.remove_selected();
             }
             _ => {}
         }
     }
 
-    fn step_row(&mut self, ui: &mut Ui, row: R, i: usize, hover: bool, lifted: bool) {
+    fn step_row(&mut self, ui: &mut Ui, row: R, i: usize, depth: usize, hover: bool, lifted: bool) {
         let (text, text2, text3) = (ui.t.text, ui.t.text2, ui.t.text3);
         if self.doc.sel.contains(&i) {
             let c = ui.t.select;
@@ -1251,7 +1333,19 @@ impl App {
         let mut c = row;
         let num = c.cut_left(36.0);
         ui.g.text(&(i + 1).to_string(), num, 12.0, 400, text3, Al::C);
+        let depth = depth.min(DEEPEST);
+        let line = ui.t.green.a(0.45);
+        let rail = |d: usize| num.right() + d as f32 * INDENT + 14.0;
+        for d in 0..depth {
+            ui.g.fill(R::new(rail(d) - 1.0, row.y, 2.0, ROW), 0.0, line);
+        }
+        c.cut_left(depth as f32 * INDENT);
         let t = c.cut_left(28.0).center(28.0, 28.0);
+        match s.action {
+            Action::Loop { .. } => ui.g.fill(R::new(rail(depth) - 1.0, t.bottom(), 2.0, row.y + ROW - t.bottom()), 0.0, line),
+            Action::LoopEnd => ui.g.fill(R::new(rail(depth) - 1.0, row.y, 2.0, t.y - row.y), 0.0, line),
+            _ => {}
+        }
         tile(ui, t, &s.action);
         c.cut_left(12.0);
         c.cut_right(14.0);
@@ -1263,20 +1357,52 @@ impl App {
         }
         ui.g.text(&describe::title(&s.action), R::new(c.x, c.y + 6.0, c.w, 19.0), 13.0, 600, text, Al::L);
         let line = R::new(c.x, c.y + 24.0, c.w, 17.0);
-        if broken(self.doc.mac(), &s.action) {
+        let begin = if s.action == Action::LoopEnd { self.loop_start(i) } else { None };
+        let bad = match &s.action {
+            a if broken(self.doc.mac(), a) => Some(tr("Ein Ablauf fehlt")),
+            Action::LoopEnd if begin.is_none() => Some(tr("Der Anfang fehlt")),
+            _ => None,
+        };
+        if let Some(bad) = bad {
             let red = ui.t.readable(ui.t.red);
             ui.g.icon(ic::WARNING, R::new(line.x, line.y, 14.0, line.h), 12.0, red);
-            ui.g.text(tr("Ein Ablauf fehlt"), R::new(line.x + 18.0, line.y, line.w - 18.0, line.h), 12.0, 400, red, Al::L);
+            ui.g.text(bad, R::new(line.x + 18.0, line.y, line.w - 18.0, line.h), 12.0, 400, red, Al::L);
         } else {
             let mut detail = describe::detail(&s.action);
             if let Action::Image(im) = &s.action {
                 detail = format!("{}, {detail}", bare(&im.file));
+            }
+            if let Some(a) = begin {
+                detail = tf!("zurück zu Schritt {}", a + 1);
             }
             ui.g.text(&detail, line, 12.0, 400, text2, Al::L);
         }
         if faded {
             ui.g.pop_opacity();
         }
+    }
+
+    /// Anfang der Schleife, die bei diesem Schritt endet.
+    fn loop_start(&self, end: usize) -> Option<usize> {
+        loops(self.doc.steps()).into_iter().find(|l| l.1 == end).map(|l| l.0)
+    }
+
+    /// Gibt es im Makro eine Schleife?
+    fn any_loop(&self) -> bool {
+        self.doc.mac().tracks.iter().flat_map(|t| &t.steps).any(|s| matches!(s.action, Action::Loop { .. }))
+    }
+
+    /// Abläufe, die ein Schritt starten kann, als Id und Name.
+    fn callable(&self) -> Vec<(String, String)> {
+        self.doc.mac().tracks.iter().skip(1).map(|t| (t.id.clone(), t.name.clone())).collect()
+    }
+
+    /// Neuer Ablauf auf Abruf für einen Fall oder Zähler, mit Meldung.
+    fn new_call(&mut self) -> Track {
+        let t = new_track(self.doc.mac(), TrackMode::OnCall);
+        let text = tf!("„{}“ ist angelegt. Jetzt fehlen noch seine Schritte.", t.name);
+        self.show(Tone::Good, text, Some((tr("Öffnen"), Act::Track(t.id.clone()))));
+        t
     }
 
     // Inspektor
@@ -1288,11 +1414,14 @@ impl App {
         let delays: Vec<u64> = sel.iter().map(|i| self.doc.steps()[*i].delay_ms).collect();
         let same = delays.windows(2).all(|w| w[0] == w[1]);
         let mut ms = delays[0];
-        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: r.y + 16.0, seed: 900_000 + n, hit: 0 };
+        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: r.y + 16.0, seed: 900_000 + n, hit: 0, loops: false };
         f.head(&tf!("{} Schritte ausgewählt", n));
         f.secs("delays", if same { tr("Pause davor") } else { tr("Pause davor, bisher verschieden") }, &mut ms, 86_400.0);
+        let wrap = f.button("wrap", ic::REPEAT, tr("In Schleife packen"));
         let (hit, br) = (f.hit, f.row(32.0));
-        if ui.button(id("delmany", 0), br, Some(ic::DELETE), &tf!("{} Schritte löschen", n), Kind::Danger) {
+        if wrap {
+            self.add_loop(false);
+        } else if ui.button(id("delmany", 0), br, Some(ic::DELETE), &tf!("{} Schritte löschen", n), Kind::Danger) {
             self.doc.remove_selected();
         } else if hit != 0 {
             self.doc.change(hit, |m| {
@@ -1310,6 +1439,7 @@ impl App {
         let Some(old) = self.doc.steps().get(i).cloned() else { return };
         let mut s = old.clone();
         let mut born = None;
+        let mut jump = None;
 
         // Die Kennung enthält Makro, Ablauf und Schritt, damit kein Feld fremde Werte übernimmt.
         let seed = (self.doc.cur * 64 + t) * 100_000 + i;
@@ -1322,7 +1452,7 @@ impl App {
         ui.g.text(&describe::title(&s.action), R::new(x + 38.0, y0 + 12.0, w - 38.0, 19.0), 13.0, 600, text, Al::L);
         ui.g.text(&tf!("Schritt {}", i + 1), R::new(x + 38.0, y0 + 29.0, w - 38.0, 16.0), 11.0, 400, text2, Al::L);
 
-        let mut f = Form { ui, x, w, y: y0 + 60.0, seed, hit: 0 };
+        let mut f = Form { ui, x, w, y: y0 + 60.0, seed, hit: 0, loops: self.any_loop() };
         match &mut s.action {
             Action::Click { button, press, double, x, y, at_cursor } => {
                 f.choose("btn", tr("Maustaste"), &mouse_buttons(), button);
@@ -1440,6 +1570,59 @@ impl App {
             Action::Image(im) => self.image_form(&mut f, i, im),
             Action::Color(c) => self.color_form(&mut f, i, c),
             Action::Branch(b) => born = self.branch_form(&mut f, i, b),
+            Action::Find(x) => self.find_form(&mut f, i, x),
+            Action::Loop { times } => {
+                let mut often = times.is_some();
+                if f.seg("often", tr("Wiederholen"), &[(tr("So oft"), true), (tr("Endlos"), false)], &mut often) {
+                    *times = often.then_some(5);
+                }
+                if let Some(n) = times {
+                    f.y -= 4.0;
+                    let nr = f.row(30.0);
+                    let mut v = *n as f64;
+                    if f.number("times", nr, &mut v, 1.0, 1_000_000.0, 1.0, "×") {
+                        *n = v.round().max(1.0) as u32;
+                    }
+                    f.note(tr("Alles bis zum Ende der Schleife läuft so oft, erst dann geht es weiter."), text2);
+                } else {
+                    f.note(tr("Läuft, bis ein Schritt darin „Schleife verlassen“ auslöst. Das kannst du bei Bildern, Texten, Farben, Wenn-dann und Zählern einstellen."), text2);
+                }
+                f.note(tr("Zum Ändern der Länge zieh Schritte hinein oder verschieb das Ende der Schleife."), text2);
+            }
+            Action::LoopEnd => match self.loop_start(i) {
+                Some(a) => {
+                    f.note(tr("Hier geht es zurück an den Anfang der Schleife, bis sie oft genug gelaufen ist."), text2);
+                    if f.button("tostart", ic::UP, tr("Zum Anfang der Schleife")) {
+                        jump = Some(a);
+                    }
+                }
+                None => {
+                    let red = f.ui.t.readable(f.ui.t.red);
+                    f.note(tr("Zu diesem Ende gibt es keinen Anfang, es tut nichts. Du kannst es löschen."), red);
+                }
+            },
+            Action::Count(c) => {
+                f.note(tr("Zählt mit, wie oft das Makro hier vorbeikommt."), text2);
+                f.label(tr("Löst aus nach so vielen Malen"));
+                let nr = f.row(30.0);
+                let mut v = c.every.max(1) as f64;
+                if f.number("every", nr, &mut v, 1.0, 1_000_000.0, 1.0, "×") {
+                    c.every = v.round().max(1.0) as u32;
+                }
+                let targets = self.callable();
+                if f.run_choice("crun", &mut c.run, &targets) {
+                    let t = self.new_call();
+                    c.run = Some(t.id.clone());
+                    born = Some(t);
+                }
+                f.next(&mut c.then, tr("Und danach"), tr("Makro beenden"));
+                f.label(tr("Name"));
+                let field = f.row(30.0);
+                let cid = f.id("cname");
+                let changed = f.ui.field(cid, field, &mut c.name, tr("Zähler"));
+                f.mark("cname", changed);
+                f.note(tr("Zähler mit demselben Namen zählen gemeinsam. Bei jedem Start fangen sie bei null an."), text2);
+            }
             Action::Notify { text, shot } => {
                 f.label(tr("Text"));
                 let field = f.row(30.0);
@@ -1483,10 +1666,18 @@ impl App {
         }
         if s != old || born.is_some() {
             let group = if born.is_some() { 0 } else { hit };
+            // Anfang und Ende einer Schleife gelten nur zusammen.
+            let (on, pair) = (s.enabled, if s.enabled != old.enabled { self.doc.with_partners() } else { Default::default() });
             self.doc.change(group, |m| {
                 m.tracks[t].steps[i] = s;
+                pair.into_iter().for_each(|j| m.tracks[t].steps[j].enabled = on);
                 m.tracks.extend(born);
             });
+        }
+        if let Some(a) = jump {
+            self.doc.select_only(a);
+            self.reveal = Some(a);
+            self.again = true;
         }
     }
 
@@ -1498,7 +1689,7 @@ impl App {
         let (text2, red) = (ui.t.text2, ui.t.readable(ui.t.red));
         let clip = R::new(r.x, r.y + 1.0, r.w, r.h - 2.0);
         let y0 = scroll(ui, id("opts", self.doc.cur), clip, self.opts_h);
-        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: y0 + 16.0, seed: 700_000 + self.doc.cur, hit: 0 };
+        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: y0 + 16.0, seed: 700_000 + self.doc.cur, hit: 0, loops: false };
 
         f.switch("guard", tr("Hilfe beim Festhängen"), &mut m.guard.on);
         f.note(tr("Klickt das Makro immer wieder dasselbe an, ohne dass sich etwas tut, versucht es etwas anderes."), text2);
@@ -1643,35 +1834,65 @@ impl App {
         f.share("acc", tr("Genauigkeit"), &mut s.accuracy, 0.5, 1.0);
         f.seg("wait", tr("Warten, bis das Bild"), &[(tr("erscheint"), WaitFor::Appear), (tr("weg ist"), WaitFor::Vanish)], &mut s.wait_for);
         if s.wait_for == WaitFor::Appear {
-            let what = [
-                (tr("Anklicken"), Found::Click),
-                (tr("Doppelklicken"), Found::DoubleClick),
-                (tr("Rechtsklicken"), Found::RightClick),
-                (tr("Maus hinbewegen"), Found::Move),
-                (tr("Nichts, nur warten"), Found::Nothing),
-            ];
-            f.choose("found", tr("Was dann passiert"), &what, &mut s.found);
+            f.choose("found", tr("Was dann passiert"), &on_found(), &mut s.found);
             if s.found != Found::Nothing {
                 f.toggle("all", tr("Alle Treffer anklicken"), &mut s.all);
             }
         }
         f.toggle("size", tr("Auch in anderer Größe"), &mut s.any_size);
+        self.area_choice(f, i, &mut s.area);
+        let otherwise = if s.wait_for == WaitFor::Appear { tr("Wenn nicht gefunden") } else { tr("Wenn es nicht verschwindet") };
+        f.waiting(&mut s.timeout_ms, &mut s.missing, otherwise);
+    }
+
+    /// Ganzes Fenster oder nur ein Bereich davon.
+    fn area_choice(&mut self, f: &mut Form, i: usize, area: &mut Option<Area>) {
         let whole_name = if self.doc.mac().target.is_some() { tr("Ganzes Fenster") } else { tr("Ganzer Schirm") };
-        let mut whole = s.area.is_none();
+        let mut whole = area.is_none();
         if f.seg("area", tr("Suchbereich"), &[(whole_name, true), (tr("Bereich"), false)], &mut whole) {
             if whole {
-                s.area = None;
+                *area = None;
             } else {
                 self.cmds.push(Cmd::Pick(Pick::Area(i)));
             }
         }
-        if let Some(a) = s.area {
+        if let Some(a) = *area {
             f.y -= 4.0;
             if f.button("pickarea", ic::CROP, &tf!("{} × {} bei {}, {}", a.w, a.h, a.x, a.y)) {
                 self.cmds.push(Cmd::Pick(Pick::Area(i)));
             }
         }
-        let otherwise = if s.wait_for == WaitFor::Appear { tr("Wenn nicht gefunden") } else { tr("Wenn es nicht verschwindet") };
+    }
+
+    fn find_form(&mut self, f: &mut Form, i: usize, s: &mut FindStep) {
+        let text2 = f.ui.t.text2;
+        f.label(tr("Gesuchter Text"));
+        let field = f.row(30.0);
+        let tid = f.id("want");
+        if self.after == Some(After::Type) {
+            self.after = None;
+            f.ui.focus(tid);
+        }
+        let c = f.ui.field(tid, field, &mut s.text, tr("So, wie er dort steht"));
+        f.mark("want", c);
+        if ocr::available() {
+            f.note(tr("Groß- und Kleinschreibung ist egal. Bei sehr verspielter Schrift nimm lieber ein Bild."), text2);
+        } else {
+            let red = f.ui.t.readable(f.ui.t.red);
+            f.note(tr(crate::text::NO_READER), red);
+        }
+        if f.button("test", ic::SEARCH, tr("Jetzt testen")) {
+            self.cmds.push(Cmd::Test(i));
+        }
+        f.seg("wait", tr("Warten, bis der Text"), &[(tr("erscheint"), WaitFor::Appear), (tr("weg ist"), WaitFor::Vanish)], &mut s.wait_for);
+        if s.wait_for == WaitFor::Appear {
+            f.choose("found", tr("Was dann passiert"), &on_found(), &mut s.found);
+            if s.found != Found::Nothing {
+                f.toggle("all", tr("Alle Treffer anklicken"), &mut s.all);
+            }
+        }
+        self.area_choice(f, i, &mut s.area);
+        let otherwise = if s.wait_for == WaitFor::Appear { tr("Wenn nicht gefunden") } else { tr("Wenn er nicht verschwindet") };
         f.waiting(&mut s.timeout_ms, &mut s.missing, otherwise);
     }
 
@@ -1730,18 +1951,16 @@ impl App {
         } else {
             f.note(tr("Treffen mehrere zu, gilt der oberste."), text2);
         }
-        if b.cases.iter().any(|c| matches!(c.sight, Sight::Number { .. })) && !ocr::available() {
+        if b.cases.iter().any(|c| matches!(c.sight, Sight::Number { .. } | Sight::Text { .. })) && !ocr::available() {
             let red = f.ui.t.readable(f.ui.t.red);
-            f.note(tr("Windows kann hier noch keine Zahlen lesen. Füg in den Windows-Einstellungen bei deiner Sprache die optische Zeichenerkennung hinzu."), red);
+            f.note(tr(crate::text::NO_READER), red);
         }
-        let targets: Vec<(String, String)> = self.doc.mac().tracks.iter().skip(1).map(|t| (t.id.clone(), t.name.clone())).collect();
+        let targets = self.callable();
         let (mut swap, mut remove) = (None, None);
         for (c, case) in b.cases.iter_mut().enumerate() {
             if self.case_card(f, i, (c, n), case, &targets, &mut swap, &mut remove) {
-                let t = new_track(self.doc.mac(), TrackMode::OnCall);
+                let t = self.new_call();
                 case.run = Some(t.id.clone());
-                let text = tf!("„{}“ ist angelegt. Jetzt fehlen noch seine Schritte.", t.name);
-                self.show(Tone::Good, text, Some((tr("Öffnen"), Act::Track(t.id.clone()))));
                 born = Some(t);
             }
         }
@@ -1762,8 +1981,14 @@ impl App {
             self.cmds.push(Cmd::Pick(Pick::CaseColor(i, None)));
         }
         f.y -= 4.0;
-        if f.button("addnum", ic::ADD, tr("Zahl")) {
+        let (z, t) = f.buttons(("addnum", ic::ADD, tr("Zahl")), ("addtext", ic::ADD, tr("Text")));
+        if z {
             self.cmds.push(Cmd::Pick(Pick::CaseNumber(i, None)));
+        }
+        if t {
+            b.cases.push(Case { sight: Sight::Text { text: String::new(), area: None }, found: Found::Nothing, run: None });
+            self.after = Some(After::Type);
+            self.again = true;
         }
         if n > 0 && f.button("test", ic::SEARCH, tr("Jetzt testen")) {
             self.cmds.push(Cmd::Test(i));
@@ -1787,19 +2012,21 @@ impl App {
         let (text, text2, red, field, edge) = (f.ui.t.text, f.ui.t.text2, f.ui.t.red, f.ui.t.field, f.ui.t.edge_lo);
         let name = |s: &str| format!("{s}{c}");
         let lost = case.run.as_ref().is_some_and(|r| !targets.iter().any(|t| t.0 == *r));
-        let (is_image, has_area) = match &case.sight {
-            Sight::Image { area, .. } => (true, area.is_some()),
-            Sight::Color { .. } | Sight::Number { .. } => (false, false),
+        let has_area = matches!(&case.sight, Sight::Image { area: Some(_), .. } | Sight::Text { area: Some(_), .. });
+        let vague = match &case.sight {
+            Sight::Number { value, .. } => ocr::parse(value).is_none(),
+            Sight::Text { text, .. } => !crate::text::usable(text),
+            _ => false,
         };
-        let number = matches!(case.sight, Sight::Number { .. });
-        let vague = matches!(&case.sight, Sight::Number { value, .. } if ocr::parse(value).is_none());
-        // Höhe steht vorher fest, damit die Karte unter ihren Feldern liegt:
-        // Kopf, Ablauf, Schieberegler, bei Bildern Auswahl und zwei Schalter,
-        // bei Zahlen statt des Reglers Vergleich, Wert und Bereich.
-        let mut h = 10.0 + 50.0 + 62.0 + if number { 62.0 + 62.0 + 44.0 } else { 52.0 };
-        if is_image {
-            h += 62.0 + 72.0;
-        }
+        // Höhe steht vorher fest, damit die Karte unter ihren Feldern liegt: Kopf, Ablauf, dazu bei
+        // Bildern Auswahl, zwei Schalter und Regler, bei Zahlen Vergleich, Wert und Bereich, bei
+        // Texten das Feld und zwei Schalter, bei Farben nur der Regler.
+        let mut h = 10.0 + 50.0 + 62.0 + match &case.sight {
+            Sight::Image { .. } => 62.0 + 72.0 + 52.0,
+            Sight::Number { .. } => 62.0 + 62.0 + 44.0,
+            Sight::Text { .. } => 62.0 + 72.0,
+            Sight::Color { .. } => 52.0,
+        };
         if vague {
             h += 42.0;
         }
@@ -1841,17 +2068,22 @@ impl App {
                 f.ui.g.icon(ic::NUMBER, look, 18.0, text2);
                 limit_text(*above, value)
             }
+            Sight::Text { .. } => {
+                f.ui.g.icon(ic::SEARCH, look, 18.0, text2);
+                tr("Text zu lesen").to_string()
+            }
         };
-        f.ui.tip(look, resp.hover, tr("Neu aufnehmen"));
-        if resp.clicked {
-            let p = if is_image {
-                Pick::CaseImage(i, Some(c))
-            } else if number {
-                Pick::CaseNumber(i, Some(c))
-            } else {
-                Pick::CaseColor(i, Some(c))
-            };
-            self.cmds.push(Cmd::Pick(p));
+        let again = match case.sight {
+            Sight::Image { .. } => Some(Pick::CaseImage(i, Some(c))),
+            Sight::Number { .. } => Some(Pick::CaseNumber(i, Some(c))),
+            Sight::Color { .. } => Some(Pick::CaseColor(i, Some(c))),
+            Sight::Text { .. } => None,
+        };
+        if let Some(p) = again {
+            f.ui.tip(look, resp.hover, tr("Neu aufnehmen"));
+            if resp.clicked {
+                self.cmds.push(Cmd::Pick(p));
+            }
         }
         let mut slot = || top.cut_right(24.0).center(24.0, 24.0);
         let (del, down, up) = (slot(), slot(), slot());
@@ -1868,38 +2100,32 @@ impl App {
             *remove = Some(c);
         }
 
-        let mut names: Vec<&str> = targets.iter().map(|t| t.1.as_str()).collect();
-        names.extend([tr("Nichts, einfach weiter"), tr("Neuer Ablauf …")]);
-        let mut sel = match &case.run {
-            None => targets.len(),
-            Some(r) => targets.iter().position(|t| t.0 == *r).unwrap_or(targets.len() + 2),
-        };
-        if lost {
-            names.push(tr("Gelöschter Ablauf"));
+        let fresh = f.run_choice(&name("run"), &mut case.run, targets);
+        // Ein neuer Fall mit Text oder Zahl wartet gleich auf die Eingabe.
+        let type_now = c + 1 == n && self.after == Some(After::Type);
+        if let Sight::Image { file, .. } = &mut case.sight {
+            self.pic_choice(f, &name("cfile"), tr("Bild"), file, None);
         }
-        f.label(tr("Dann startet"));
-        let r = f.row(30.0);
-        let rid = f.id(&name("run"));
-        let changed = f.ui.dropdown(rid, r, &names, &mut sel);
-        let mut fresh = false;
-        if f.mark(&name("run"), changed) {
-            if sel < targets.len() {
-                case.run = Some(targets[sel].0.clone());
-            } else if sel == targets.len() {
-                case.run = None;
-            } else {
-                fresh = sel == targets.len() + 1;
+        if let Sight::Text { text, .. } = &mut case.sight {
+            f.label(tr("Gesuchter Text"));
+            let tr_ = f.row(30.0);
+            let tid = f.id(&name("ctext"));
+            if type_now {
+                self.after = None;
+                f.ui.focus(tid);
+            }
+            let changed = f.ui.field(tid, tr_, text, tr("So, wie er dort steht"));
+            f.mark(&name("ctext"), changed);
+            if vague {
+                f.y -= 4.0;
+                let y = f.y;
+                let ink = f.ui.t.readable(red);
+                f.note(tr("Trag den Text ein, der dort zu lesen ist."), ink);
+                f.y = y + 46.0;
             }
         }
-        if lost {
-            f.y -= 4.0;
-            let y = f.y;
-            f.note(tr("Diesen Ablauf gibt es nicht mehr. Wähl einen anderen."), red);
-            f.y = y + 46.0;
-        }
         match &mut case.sight {
-            Sight::Image { file, accuracy, area } => {
-                self.pic_choice(f, &name("cfile"), tr("Bild"), file, None);
+            Sight::Image { area, .. } | Sight::Text { area, .. } => {
                 let mut click = case.found != Found::Nothing;
                 if f.toggle(&name("click"), tr("Vorher anklicken"), &mut click) {
                     case.found = if click { Found::Click } else { Found::Nothing };
@@ -1918,7 +2144,9 @@ impl App {
                         self.cmds.push(Cmd::Pick(Pick::CaseArea(i, c)));
                     }
                 }
-                f.share(&name("cacc"), tr("Genauigkeit"), accuracy, 0.5, 1.0);
+                if let Sight::Image { accuracy, .. } = &mut case.sight {
+                    f.share(&name("cacc"), tr("Genauigkeit"), accuracy, 0.5, 1.0);
+                }
             }
             Sight::Color { tolerance, .. } => f.tolerance(&name("ctol"), tolerance),
             Sight::Number { area: a, above, value } => {
@@ -1926,7 +2154,7 @@ impl App {
                 f.label(tr("Wert"));
                 let vr = f.row(30.0);
                 let vid = f.id(&name("value"));
-                if n == 1 && self.after == Some(After::Type) {
+                if type_now {
                     self.after = None;
                     f.ui.focus(vid);
                 }
@@ -2239,7 +2467,7 @@ impl App {
         let (text2, red) = (ui.t.text2, ui.t.readable(ui.t.red));
         let clip = R::new(r.x, r.y + 1.0, r.w, r.h - 2.0);
         let y0 = scroll(ui, id("confpanel", 0), clip, self.conf_h);
-        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: y0 + 16.0, seed: 900_000 + i, hit: 0 };
+        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: y0 + 16.0, seed: 900_000 + i, hit: 0, loops: false };
         f.label(tr("Name"));
         let nr = f.row(30.0);
         let nid = f.id("confname");
@@ -2381,7 +2609,7 @@ impl App {
         let Some(file) = self.pic.clone() else { return };
         let (text2, field) = (ui.t.text2, ui.t.field);
         let seed = self.pics.iter().position(|p| *p == file).unwrap_or(0);
-        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: r.y + 16.0, seed: 800_000 + seed, hit: 0 };
+        let mut f = Form { ui, x: r.x + 16.0, w: r.w - 32.0, y: r.y + 16.0, seed: 800_000 + seed, hit: 0, loops: false };
         let b = f.row(150.0);
         f.ui.g.fill(b, 9.0, field);
         f.ui.g.image(&self.store.image(&file), b.inset(8.0), 4.0);
@@ -2665,8 +2893,10 @@ impl App {
             }
         }
 
-        let reset = p.group(ui, 2, tr("Wiedergabe"), 7);
+        let reset = p.group(ui, 2, tr("Wiedergabe"), 8);
         self.key_line(ui, &mut p, 1, tr("Abspielen und stoppen"), &mut s.play_vk, Hot::Play);
+        let what = if crate::live::possible() { tr("Zeigt Rahmen um alles, was gesucht und erkannt wird.") } else { tr("Geht erst ab Windows 10 Version 2004.") };
+        p.toggle(ui, "setlive", tr("Live-Ansicht"), what, &mut s.live);
         p.toggle(ui, "setawake", tr("PC wach halten"), tr("Solange ein Makro läuft, bleibt der Bildschirm an."), &mut s.keep_awake);
         let mut v = s.countdown_s as f64;
         if p.number(ui, "setcount", tr("Vorlauf"), tr("So lange wartet LazyLoop vor dem ersten Schritt."), &mut v, 0.0, 60.0, 1.0, tr("s")) {
@@ -2685,6 +2915,7 @@ impl App {
         if reset {
             (s.keep_awake, s.countdown_s, s.click_ms) = (base.keep_awake, base.countdown_s, base.click_ms);
             (s.corner_stop, s.pause_on_user, s.resume_after_s) = (base.corner_stop, base.pause_on_user, base.resume_after_s);
+            s.live = base.live;
             if s.record_vk != base.play_vk {
                 s.play_vk = base.play_vk;
             }
@@ -2723,6 +2954,7 @@ impl App {
         if s != before {
             self.log.set_on(s.log);
             self.settings = s;
+            crate::live::set(self.settings.live);
             speak(&self.settings);
             self.settings_dirty = true;
         }
@@ -2880,8 +3112,18 @@ impl App {
         self.pill_stop(ui, r, blue);
         let Mode::Play(p) = &self.mode else { return };
         let used = keycap(ui, r.right() - 18.0, r.cy(), &self.stop_key(&p.id), text2);
+        let eye = R::new(r.right() - 18.0 - used - 36.0, r.cy() - 15.0, 30.0, 30.0);
+        let live = self.settings.live;
+        let resp = ui.hit(id("pilllive", 0), eye);
+        if resp.hover {
+            let hover = ui.t.hover;
+            ui.g.fill(eye, 9.0, hover);
+        }
+        ui.g.icon(if live { ic::EYE } else { ic::EYE_OFF }, eye, 15.0, if live { blue } else { text2 });
+        ui.tip(eye, resp.hover, tr("Live-Ansicht"));
+        self.solid.push(eye);
         let x = r.x + 58.0;
-        let w = r.right() - 18.0 - used - 10.0 - x;
+        let w = eye.x - 8.0 - x;
         let gone = p.since.elapsed();
         let left = p.limit.map(|l| l.saturating_sub(gone));
         let (title, c) = match &p.progress.paused {
@@ -2896,6 +3138,9 @@ impl App {
             let bar = R::new(x, r.bottom() - 10.0, w, 3.0);
             ui.g.fill(bar, 1.5, press);
             ui.g.fill(R::new(bar.x, bar.y, (bar.w * s).max(3.0), 3.0), 1.5, blue);
+        }
+        if resp.clicked {
+            self.set_live(!live);
         }
     }
 
@@ -3081,7 +3326,7 @@ mod tests {
         assert!(r.a.drag.is_none() && *r.step(2) == from && r.a.doc.sel == [2].into());
         // Rechtsklick, Ausschalten
         r.right(X, row(4));
-        r.menu(1);
+        r.menu(2);
         assert!(!r.a.doc.steps()[4].enabled);
         // Klick ins Leere hebt die Auswahl auf, die Pfeiltasten beginnen neu.
         r.a.doc.open(1);
@@ -3279,7 +3524,7 @@ mod tests {
         assert!(!r.a.options && r.a.doc.sel == [0].into());
         // Nachricht hinzufügen und gleich lostippen
         r.click(912.0, 31.0);
-        r.menu(10);
+        r.menu(13);
         assert!(r.ui.editing());
         r.typed("Fertig");
         r.key(VK_ENTER);
@@ -3292,6 +3537,103 @@ mod tests {
         r.click(610.0, 31.0);
         r.menu(3);
         assert_eq!(r.a.doc.cur, 3);
+    }
+
+    /// Welche Zeilen Anfang und Ende einer Schleife sind.
+    fn marks(r: &Rig) -> Vec<(usize, bool)> {
+        let steps = r.a.doc.steps().iter().enumerate();
+        steps.filter(|s| s.1.is_loop()).map(|(i, s)| (i, matches!(s.action, Action::Loop { .. }))).collect()
+    }
+
+    #[test]
+    fn loops_by_hand() {
+        let mut r = Rig::new();
+        // Zeile 2 und 3 markieren und einpacken
+        r.click(X, row(1));
+        r.a.doc.click(2, true, false);
+        r.right(X, row(2));
+        r.menu(1);
+        assert_eq!((marks(&r), r.a.doc.sel.clone()), (vec![(1, true), (4, false)], [1].into()));
+        assert_eq!(*r.step(1), Action::Loop { times: Some(5) });
+        // „Aktiv“ gilt für Anfang und Ende zusammen.
+        for on in [false, true] {
+            r.click(955.0, 419.0);
+            let s = r.a.doc.steps();
+            assert_eq!([s[1].enabled, s[2].enabled, s[3].enabled, s[4].enabled], [on, true, true, on]);
+        }
+        // Neue Schritte landen in der Schleife.
+        r.click(912.0, 31.0);
+        r.menu(5);
+        assert!(matches!(r.step(2), Action::Wait { .. }) && marks(&r) == [(1, true), (5, false)]);
+        // Am Anfang gezogen, kommt alles mit.
+        r.events(&[Ev::Move(X, row(1)), Ev::Down(X, row(1)), Ev::Move(X, row(2)), Ev::Move(X, row(6) + 20.0)]);
+        assert_eq!(r.a.doc.sel.len(), 5);
+        r.events(&[Ev::Up(X, row(6) + 20.0)]);
+        assert_eq!((marks(&r), r.a.doc.sel.clone()), (vec![(2, true), (6, false)], [2].into()));
+        // Das Ende allein macht sie länger, über den Anfang hinaus geht es nicht.
+        r.events(&[Ev::Move(X, row(6)), Ev::Down(X, row(6)), Ev::Move(X, row(7)), Ev::Move(X, row(7) + 20.0), Ev::Up(X, row(7) + 20.0)]);
+        assert_eq!(marks(&r), [(2, true), (7, false)]);
+        // Am unteren Rand ist die Liste ein Stück mitgelaufen.
+        r.events(&[Ev::Move(X, 300.0), Ev::Wheel(30.0)]);
+        r.events(&[Ev::Move(X, row(7)), Ev::Down(X, row(7)), Ev::Move(X, row(5)), Ev::Move(X, row(0)), Ev::Up(X, row(0))]);
+        assert_eq!(marks(&r), [(2, true), (7, false)]);
+        // Löschen nimmt nur Anfang und Ende weg.
+        r.click(X, row(2));
+        let n = r.a.doc.steps().len();
+        r.key(VK_DELETE);
+        assert_eq!((marks(&r), r.a.doc.steps().len()), (vec![], n - 2));
+        // Aus dem Menü mit nur einem gewählten Schritt kommt eine leere dahinter.
+        r.click(X, row(0));
+        r.click(912.0, 31.0);
+        r.menu(11);
+        assert_eq!(marks(&r), [(1, true), (2, false)]);
+    }
+
+    #[test]
+    fn text_and_counter_by_hand() {
+        let mut r = Rig::new();
+        r.click(X, row(0));
+        r.click(912.0, 31.0);
+        r.menu(7);
+        assert!(r.ui.editing());
+        r.typed("Start");
+        r.key(VK_ENTER);
+        assert!(matches!(r.step(1), Action::Find(s) if s.text == "Start" && s.found == Found::Click), "{:?}", r.step(1));
+        for _ in 0..2 {
+            r.click(912.0, 31.0);
+            r.menu(12);
+        }
+        let name = |a: &Action| if let Action::Count(c) = a { c.name.clone() } else { panic!("{a:?}") };
+        assert_eq!((name(r.step(2)), name(r.step(3))), ("Zähler".into(), "Zähler 2".into()));
+        // Neuer Text-Fall im Wenn-dann: sofort lostippen
+        r.a.doc.change(0, |m| {
+            let Action::Branch(b) = &mut m.tracks[0].steps[6].action else { panic!() };
+            b.cases = vec![Case { sight: Sight::Text { text: String::new(), area: None }, found: Found::Nothing, run: None }];
+        });
+        r.a.doc.select_only(6);
+        r.a.after = Some(After::Type);
+        r.frame();
+        assert!(r.ui.editing());
+        r.typed("Fertig");
+        r.key(VK_ENTER);
+        assert!(matches!(r.step(6), Action::Branch(b) if matches!(&b.cases[0].sight, Sight::Text { text, .. } if text == "Fertig")));
+    }
+
+    #[test]
+    fn live_view_is_switched_on_the_pill() {
+        let mut r = Rig::new();
+        let (w, h) = Shape::Pill.size();
+        (r.w, r.h) = (w, h);
+        r.ui.g.resize(w as u32, h as u32, 1.0).unwrap();
+        r.a.shape = Shape::Pill;
+        let repeat = Repeat::default();
+        r.a.mode = Mode::Play(Playing { id: String::new(), repeat, steps: 10, since: Instant::now(), limit: None, progress: Default::default() });
+        r.frame();
+        let eye = *r.a.solid.last().unwrap();
+        for on in [true, false] {
+            r.click(eye.cx(), eye.cy());
+            assert_eq!((r.a.settings.live, r.a.settings_dirty), (on, true));
+        }
     }
 
     #[test]

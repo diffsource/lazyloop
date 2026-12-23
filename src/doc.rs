@@ -81,9 +81,29 @@ pub fn images(m: &Macro) -> Vec<&str> {
     v
 }
 
-/// Zeigt ein Fall auf einen Ablauf, den es nicht mehr gibt?
+/// Zeigt ein Fall oder Zähler auf einen Ablauf, den es nicht mehr gibt?
 pub fn broken(m: &Macro, a: &Action) -> bool {
-    matches!(a, Action::Branch(b) if b.cases.iter().any(|c| c.run.as_ref().is_some_and(|r| m.track(r).is_none())))
+    let gone = |run: &Option<String>| run.as_ref().is_some_and(|r| m.track(r).is_none());
+    match a {
+        Action::Branch(b) => b.cases.iter().any(|c| gone(&c.run)),
+        Action::Count(c) => gone(&c.run),
+        _ => false,
+    }
+}
+
+/// Schleifen-Anfänge und -Enden ohne Gegenstück.
+fn loose(steps: &[Step]) -> usize {
+    let marks = steps.iter().filter(|s| s.is_loop()).count();
+    marks - 2 * loops(steps).iter().filter(|l| l.1 < steps.len()).count()
+}
+
+/// Wie tief jeder Schritt in Schleifen steckt. Anfang und Ende stehen auf der Höhe drumherum.
+pub fn depths(steps: &[Step]) -> Vec<usize> {
+    let mut v = vec![0; steps.len()];
+    for (a, z) in loops(steps) {
+        v[a + 1..z].iter_mut().for_each(|d| *d += 1);
+    }
+    v
 }
 
 impl Doc {
@@ -468,8 +488,68 @@ impl Doc {
         at
     }
 
+    /// Die Auswahl, ergänzt um das Gegenstück jedes gewählten Anfangs oder Endes einer Schleife.
+    pub fn with_partners(&self) -> BTreeSet<usize> {
+        let mut sel = self.sel.clone();
+        for (a, z) in loops(self.steps()) {
+            if z < self.steps().len() && (sel.contains(&a) || sel.contains(&z)) {
+                sel.extend([a, z]);
+            }
+        }
+        sel
+    }
+
+    /// Die Auswahl, ergänzt um den ganzen Inhalt der Schleifen, deren Anfang gewählt ist, mit `ends`
+    /// auch derer, von denen nur das Ende gewählt ist.
+    fn with_bodies(&self, ends: bool) -> BTreeSet<usize> {
+        let mut sel = self.sel.clone();
+        for (a, z) in loops(self.steps()) {
+            if sel.contains(&a) || (ends && sel.contains(&z)) {
+                sel.extend(a..(z + 1).min(self.steps().len()));
+            }
+        }
+        sel
+    }
+
+    /// Beim Ziehen am Anfang einer Schleife kommt sie ganz mit.
+    pub fn grab(&mut self) {
+        self.sel = self.with_bodies(false);
+    }
+
+    /// Legt eine Schleife um die Auswahl oder, wenn `empty`, eine leere dahinter. Danach ist ihr
+    /// Anfang gewählt, deshalb landen neue Schritte in ihr.
+    pub fn wrap(&mut self, times: Option<u32>, empty: bool) -> usize {
+        let n = self.steps().len();
+        let (mut a, mut z) = match (self.sel.first(), self.sel.last()) {
+            (Some(_), Some(z)) if empty => (z + 1, z + 1),
+            (Some(a), Some(z)) => (*a, z + 1),
+            _ => (n, n),
+        };
+        // Schleifen, die nur halb gewählt sind, kommen ganz hinein.
+        loop {
+            let before = (a, z);
+            for (s, e) in loops(self.steps()) {
+                if a < z && (a..z).contains(&s) != (a..z).contains(&e) {
+                    (a, z) = (a.min(s), z.max(e + 1).min(n));
+                }
+            }
+            if (a, z) == before {
+                break;
+            }
+        }
+        let t = self.track;
+        self.change(0, |m| {
+            let steps = &mut m.tracks[t].steps;
+            steps.insert(z, Step::new(Action::LoopEnd, 0));
+            steps.insert(a, Step::new(Action::Loop { times }, 0));
+        });
+        self.select_only(a);
+        a
+    }
+
     pub fn remove_selected(&mut self) -> usize {
-        let sel = std::mem::take(&mut self.sel);
+        let sel = self.with_partners();
+        self.sel.clear();
         let Some(&first) = sel.first() else { return 0 };
         let t = self.track;
         self.change(0, |m| {
@@ -486,6 +566,7 @@ impl Doc {
     }
 
     pub fn duplicate_selected(&mut self) {
+        self.sel = self.with_bodies(true);
         let copy: Vec<Step> = self.sel.iter().filter_map(|i| self.steps().get(*i).cloned()).collect();
         self.insert(copy);
     }
@@ -493,7 +574,7 @@ impl Doc {
     /// Schaltet alle ausgewählten aus, wenn noch einer an ist, sonst alle ein.
     pub fn toggle_selected(&mut self) {
         let on = !self.any_enabled();
-        let (t, sel) = (self.track, self.sel.clone());
+        let (t, sel) = (self.track, self.with_partners());
         self.change(0, |m| {
             for i in sel {
                 m.tracks[t].steps[i].enabled = on;
@@ -505,24 +586,26 @@ impl Doc {
         self.sel.iter().any(|i| self.steps()[*i].enabled)
     }
 
-    /// Verschiebt die Auswahl vor die Zeile `to` (gezählt in der jetzigen Liste).
+    /// Verschiebt die Auswahl vor die Zeile `to` (gezählt in der jetzigen Liste). Der Anfang einer
+    /// Schleife nimmt sie ganz mit, das Ende lässt sich allein verschieben, aber nie vor den Anfang.
     pub fn move_selected(&mut self, to: usize) {
         if self.sel.is_empty() {
             return;
         }
-        let (t, sel) = (self.track, self.sel.clone());
+        let (t, sel) = (self.track, self.with_bodies(false));
         let to = to.min(self.steps().len());
         let at = to - sel.iter().filter(|i| **i < to).count();
-        self.change(0, |m| {
-            let (mut moved, mut rest) = (vec![], vec![]);
-            for (i, s) in std::mem::take(&mut m.tracks[t].steps).into_iter().enumerate() {
-                if sel.contains(&i) { moved.push(s) } else { rest.push(s) }
-            }
-            rest.splice(at..at, moved);
-            m.tracks[t].steps = rest;
-        });
+        let (mut moved, mut rest) = (vec![], vec![]);
+        for (i, s) in self.steps().iter().cloned().enumerate() {
+            if sel.contains(&i) { moved.push(s) } else { rest.push(s) }
+        }
+        rest.splice(at..at, moved);
+        if loose(&rest) > loose(self.steps()) {
+            return;
+        }
+        self.change(0, |m| m.tracks[t].steps = rest);
         self.anchor = at;
-        self.select_range(at, at + self.sel.len() - 1);
+        self.select_range(at, at + sel.len() - 1);
     }
 }
 
@@ -622,6 +705,59 @@ mod tests {
         assert_eq!((order(&d), picked(&d)), (vec![0, 1, 2, 3], vec![3]));
         d.remove_selected();
         assert_eq!(picked(&d), [2]);
+    }
+
+    /// a = Anfang und e = Ende einer Schleife, Ziffern sind Schritte.
+    fn looped(s: &str) -> Doc {
+        let mut d = doc(0);
+        d.insert(s.chars().map(|c| match c {
+            'a' => Step::new(Action::Loop { times: Some(2) }, 0),
+            'e' => Step::new(Action::LoopEnd, 0),
+            c => wait(c as u64 - 48),
+        }).collect());
+        d
+    }
+
+    fn drawn(d: &Doc) -> String {
+        d.steps().iter().map(|s| match s.action {
+            Action::Loop { .. } => 'a',
+            Action::LoopEnd => 'e',
+            Action::Wait { ms, .. } => (ms as u8 + 48) as char,
+            _ => '?',
+        }).collect()
+    }
+
+    #[test]
+    fn loops_stay_whole() {
+        let after = |s: &str, sel: &[usize], act: &dyn Fn(&mut Doc)| {
+            let mut d = looped(s);
+            d.sel = sel.iter().copied().collect();
+            act(&mut d);
+            assert!(d.sel.iter().all(|i| *i < d.steps().len()));
+            drawn(&d)
+        };
+        let wrap = |empty| move |d: &mut Doc| { d.wrap(Some(5), empty); };
+        assert_eq!(after("0123", &[1, 2], &wrap(false)), "0a12e3");
+        assert_eq!(after("0123", &[1], &wrap(true)), "01ae23");
+        assert_eq!(after("0123", &[], &wrap(true)), "0123ae");
+        // Halb gewählte Schleifen kommen ganz hinein.
+        assert_eq!(after("0a1e2", &[2, 4], &wrap(false)), "0aa1e2e");
+        assert_eq!(after("0a1e2", &[0, 1], &wrap(false)), "a0a1ee2");
+        let del = |d: &mut Doc| { d.remove_selected(); };
+        assert_eq!((after("0a1e2", &[1], &del), after("0a1e2", &[3], &del)), ("012".into(), "012".into()));
+        assert_eq!((after("0a1e2", &[2], &del), after("0e1", &[1], &del)), ("0ae2".into(), "01".into()));
+        let twice = |d: &mut Doc| d.duplicate_selected();
+        assert_eq!((after("0a1e2", &[1], &twice), after("0a1e2", &[3], &twice)), ("0a1ea1e2".into(), "0a1ea1e2".into()));
+        let to = |n: usize| move |d: &mut Doc| d.move_selected(n);
+        assert_eq!((after("0a1e2", &[1], &to(5)), after("0a1e2", &[3], &to(5))), ("02a1e".into(), "0a12e".into()));
+        // Das Ende kommt nie vor den Anfang, und eine Schleife nie in sich selbst.
+        assert_eq!((after("0a1e2", &[3], &to(0)), after("0a1e2", &[1], &to(3))), ("0a1e2".into(), "0a1e2".into()));
+        // Ein- und ausschalten gilt für beide Enden.
+        let mut d = looped("0a1e2");
+        d.select_only(3);
+        d.toggle_selected();
+        assert_eq!(d.steps().iter().map(|s| s.enabled).collect::<Vec<_>>(), [true, false, true, false, true]);
+        assert_eq!(depths(looped("0a1a2ee3a4").steps()), [0, 0, 1, 1, 2, 1, 0, 0, 0, 1]);
     }
 
     #[test]

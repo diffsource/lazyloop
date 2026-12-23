@@ -6,6 +6,7 @@
 
 use crate::vision::Frame;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -270,10 +271,10 @@ fn glean(s: &str, sure: bool) -> Option<(f64, String)> {
 // ---- Texterkennung von Windows ----
 
 /// Graustufenbild für die Texterkennung.
-struct Sheet {
-    w: usize,
-    h: usize,
-    px: Vec<u8>,
+pub(crate) struct Sheet {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>,
 }
 
 struct Job {
@@ -284,20 +285,28 @@ struct Job {
     until: Instant,
 }
 
-/// Ein erkanntes Wort und wo es im Bild steht.
+/// Ein erkanntes Wort, wo es im Bild steht und in welcher Zeile.
 #[derive(Clone, Debug)]
-struct Word {
-    text: String,
-    x0: f32,
-    x1: f32,
-    y: f32,
+pub(crate) struct Word {
+    pub text: String,
+    pub x0: f32,
+    pub x1: f32,
+    pub y0: f32,
+    pub y1: f32,
+    pub line: usize,
+}
+
+impl Word {
+    fn mid(&self) -> f32 {
+        (self.y0 + self.y1) / 2.0
+    }
 }
 
 /// Auftragsschlange des einen Lese-Threads. Er allein spricht mit Windows, damit es egal ist,
 /// welcher Thread liest und in welchem Zustand COM dort ist.
 static DESK: Mutex<Option<SyncSender<Job>>> = Mutex::new(None);
 /// Länger dauert kein Lesen, auch wenn Windows hängt.
-const PATIENCE: Duration = Duration::from_secs(3);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(3);
 
 fn engine() -> Result<OcrEngine> {
     OcrEngine::TryCreateFromUserProfileLanguages().or_else(|_| {
@@ -322,10 +331,16 @@ fn recognize(e: &OcrEngine, s: &Sheet, until: Instant) -> Result<Vec<Word>> {
         return Err(E_ABORT.into());
     }
     let mut words = vec![];
-    for l in &op.GetResults()?.Lines()? {
+    let all = op.GetResults()?;
+    // Hält Windows die Schrift für schräg, meint es Stellen im gerade gerückten Bild.
+    let (sin, cos) = all.TextAngle().and_then(|a| a.Value()).map_or((0.0, 1.0), |a| (a as f32).to_radians().sin_cos());
+    let (cx, cy) = (s.w as f32 / 2.0, s.h as f32 / 2.0);
+    for (line, l) in (&all.Lines()?).into_iter().enumerate() {
         for w in &l.Words()? {
             let r = w.BoundingRect()?;
-            words.push(Word { text: w.Text()?.to_string_lossy(), x0: r.X, x1: r.X + r.Width, y: r.Y + r.Height / 2.0 });
+            let (x, y) = (r.X + r.Width / 2.0 - cx, r.Y + r.Height / 2.0 - cy);
+            let (x, y) = (cx + x * cos - y * sin - r.Width / 2.0, cy + x * sin + y * cos - r.Height / 2.0);
+            words.push(Word { text: w.Text()?.to_string_lossy(), x0: x, x1: x + r.Width, y0: y, y1: y + r.Height, line });
         }
     }
     let _ = op.Close();
@@ -354,8 +369,11 @@ fn reader(jobs: std::sync::mpsc::Receiver<Job>) {
     }
 }
 
+/// Hat schon einmal geantwortet. Bleibt eine Antwort später aus, fehlt nichts, dann hakt es nur gerade.
+static WORKED: AtomicBool = AtomicBool::new(false);
+
 /// Lässt den Lese-Thread arbeiten, None bei Fehler, Überlastung oder Zeitüberschreitung.
-fn ask(sheet: Option<Sheet>, until: Instant) -> Option<Vec<Word>> {
+pub(crate) fn ask(sheet: Option<Sheet>, until: Instant) -> Option<Vec<Word>> {
     let (reply, answer) = sync_channel(1);
     {
         let mut desk = DESK.lock().unwrap_or_else(|e| e.into_inner());
@@ -373,11 +391,18 @@ fn ask(sheet: Option<Sheet>, until: Instant) -> Option<Vec<Word>> {
             }
         }
     }
-    answer.recv_timeout(until.saturating_duration_since(Instant::now())).ok()?
+    let words = answer.recv_timeout(until.saturating_duration_since(Instant::now())).ok()?;
+    if words.is_some() {
+        WORKED.store(true, Ordering::Relaxed);
+    }
+    words
 }
 
 /// Gibt es eine Texterkennung? Die Antwort wird gemerkt, ein Nein nur für zehn Sekunden.
 pub fn available() -> bool {
+    if WORKED.load(Ordering::Relaxed) {
+        return true;
+    }
     static KNOWN: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((yes, at)) = *known {
@@ -398,7 +423,7 @@ impl Sheet {
         Sheet { w: x1 - x0, h: y1 - y0, px }
     }
 
-    fn scaled(&self, k: f32) -> Sheet {
+    pub fn scaled(&self, k: f32) -> Sheet {
         let size = |n: usize| ((n as f32 * k).round() as usize).max(1);
         // Zwei Nachbarn je Zielpunkt und der Anteil des zweiten in 1/256.
         let axis = |from: usize, to: usize| -> Vec<(usize, usize, u32)> {
@@ -425,7 +450,7 @@ impl Sheet {
     }
 
     /// Setzt die Randpunkte rundum fort. Schrift direkt am Bildrand übersieht die Erkennung.
-    fn padded(&self, m: usize) -> Sheet {
+    pub fn padded(&self, m: usize) -> Sheet {
         let (w, h) = (self.w + 2 * m, self.h + 2 * m);
         let mut px = Vec::with_capacity(w * h);
         for y in 0..h {
@@ -442,7 +467,7 @@ impl Sheet {
     }
 
     /// Weicher Rand, glatte Treppenstufen stören die Erkennung.
-    fn soft(&self) -> Sheet {
+    pub fn soft(&self) -> Sheet {
         let mut px = self.px.clone();
         for y in 1..self.h.saturating_sub(1) {
             for x in 1..self.w.saturating_sub(1) {
@@ -458,34 +483,34 @@ impl Sheet {
 
 /// Zusammenhängender Fleck einer Maske, rechts und unten ausschließlich.
 #[derive(Clone, Copy, Debug)]
-struct Blob {
-    x0: usize,
-    y0: usize,
-    x1: usize,
-    y1: usize,
+pub(crate) struct Blob {
+    pub x0: usize,
+    pub y0: usize,
+    pub x1: usize,
+    pub y1: usize,
     /// Punkte und deren Farbsumme.
-    n: usize,
+    pub n: usize,
     sum: [u32; 3],
     /// Nummer in der Fleckenkarte, ab 1.
-    id: u32,
+    pub id: u32,
 }
 
 impl Blob {
-    fn w(&self) -> f32 {
+    pub fn w(&self) -> f32 {
         (self.x1 - self.x0) as f32
     }
-    fn h(&self) -> f32 {
+    pub fn h(&self) -> f32 {
         (self.y1 - self.y0) as f32
     }
     /// Größter Farbabstand zweier Flecken.
-    fn apart(&self, o: &Blob) -> f32 {
+    pub fn apart(&self, o: &Blob) -> f32 {
         (0..3).map(|i| (self.sum[i] as f32 / self.n as f32 - o.sum[i] as f32 / o.n as f32).abs()).fold(0.0, f32::max)
     }
 }
 
 /// Alle Flecken einer Maske, Nachbarn sind nur Punkte mit gemeinsamer Kante. `map` nennt danach je
 /// Punkt die Nummer seines Flecks, 0 ist leer.
-fn blobs(mask: &[bool], w: usize, map: &mut Vec<u32>, bgr: impl Fn(usize) -> [u8; 3]) -> Vec<Blob> {
+pub(crate) fn blobs(mask: &[bool], w: usize, map: &mut Vec<u32>, bgr: impl Fn(usize) -> [u8; 3]) -> Vec<Blob> {
     let h = mask.len() / w;
     map.clear();
     map.resize(mask.len(), 0);
@@ -615,7 +640,7 @@ struct Look {
 }
 
 /// Helligkeit eines Punkts: hellster Kanal, dunkelster Kanal oder wie das Auge sie sieht.
-fn tone(kind: u8, p: [u8; 3]) -> u8 {
+pub(crate) fn tone(kind: u8, p: [u8; 3]) -> u8 {
     match kind {
         0 => p[0].max(p[1]).max(p[2]),
         1 => p[0].min(p[1]).min(p[2]),
@@ -926,7 +951,7 @@ fn voice(p: &Paint, found: &[(Look, Row)], i: usize, until: Instant) -> Option<(
         // Sehr kurzen Text übergeht die Erkennung oft ganz. Mehrmals nebeneinander und untereinander
         // fällt er ihr auf, es zählt die erste Kachel, in der sie etwas findet.
         let (w, h) = (page.sheet.w as f32, page.sheet.h as f32);
-        let tile = |o: &Word| (o.y >= h, (o.x0 / w) as usize);
+        let tile = |o: &Word| (o.mid() >= h, (o.x0 / w) as usize);
         words = ask(Some(page.sheet.tiled(if w < 5.0 * h { 3 } else { 1 }, 2)), until)?;
         if let Some(first) = words.iter().map(tile).min() {
             words.retain(|o| tile(o) == first);

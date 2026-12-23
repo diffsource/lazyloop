@@ -16,7 +16,7 @@ Graba ratón y teclado, haz clic en imágenes, lee números y deja que varias se
 
 ![LazyLoop con una macro grabada, sus pasos y un paso de imagen a la derecha](images/es/main.jpg)
 
-Tú te relajas y LazyLoop repite. Es un solo exe de unos 2,5 MB, escrito en Rust. Sin instalación, sin cuenta y sin telemetría.
+Tú te relajas y LazyLoop repite. Es un solo exe de unos 2,8 MB, escrito en Rust. Sin instalación, sin cuenta y sin telemetría.
 
 ## Qué sabe hacer
 
@@ -24,8 +24,11 @@ Tú te relajas y LazyLoop repite. Es un solo exe de unos 2,5 MB, escrito en Rust
 | --- | --- |
 | **Grabar y editar** | Clics, teclas, texto, desplazamiento, arrastres y giros de cámara se convierten en pasos que puedes cambiar, mover, copiar y desactivar. |
 | **Hacer clic en imágenes** | Dibuja un marco alrededor de un botón y LazyLoop hará clic en él aparezca donde aparezca, también en todas las coincidencias a la vez o en otro tamaño. |
+| **Hacer clic en texto** | Escribe lo que pone en el botón y LazyLoop hará clic en él, sin captura de pantalla. También funciona si el botón cambia de tamaño o de color. |
+| **Ver lo que ve** | La vista en vivo marca con un recuadro todo lo que LazyLoop reconoce y muestra lo seguro que está. Así ves enseguida por qué no se hace clic en algo. |
 | **Esperar colores, leer números** | Continúa cuando un punto cambia de color o cuando un contador llega a `500`, `10K` o `2,5M`. |
-| **Decidir con Si-entonces** | Un solo paso vigila varias imágenes, colores y números y lanza la secuencia adecuada. |
+| **Decidir con Si-entonces** | Un solo paso vigila varias imágenes, textos, colores y números y lanza la secuencia adecuada. |
+| **Bucles y contadores** | Repite solo algunos pasos, sal del bucle cuando aparezca una imagen o haz algo extra cada diez veces. |
 | **Hacer dos cosas a la vez** | Una secuencia paralela pulsa una tecla cada pocos segundos mientras la principal espera una imagen. Los clics nunca se estorban. |
 | **Quedarse en una ventana** | Vincula una macro a un programa. Posiciones e imágenes se escalan si la ventana cambia de tamaño, y las demás ventanas no se tocan. |
 | **Desatascarse** | Si hace clic una y otra vez en lo mismo sin que pase nada, la macro vuelve a empezar o lanza la secuencia que elijas. |
@@ -42,6 +45,8 @@ Tú te relajas y LazyLoop repite. Es un solo exe de unos 2,5 MB, escrito en Rust
 | ![Paso Si-entonces con un número y una imagen](images/es/if-then.jpg) | ![Estadísticas con tiempo, detecciones y los últimos 14 días](images/es/stats.jpg) |
 | **Ayuda si se atasca, tamaño de ventana, horario** | **Ocho paletas, claras y oscuras** |
 | ![Opciones de una macro](images/es/options.jpg) | ![Ajustes con paletas, color de acento y opacidad](images/es/themes.jpg) |
+| **Bucles y contadores** | **Vista en vivo: verde es encontrado, naranja no se parece lo suficiente** |
+| ![Bucles anidados, un paso de texto y un contador](images/es/loops.jpg) | ![Recuadros en botones y textos reconocidos, con porcentajes](images/es/live.jpg) |
 
 Mientras una macro funciona, una pequeña píldora muestra lo que ocurre y se aparta sola:
 
@@ -66,13 +71,17 @@ Las teclas se cambian en los ajustes, igual que el idioma: inglés, alemán, fra
 
 **Pulsar una tecla mientras tanto:** elige *+ Nueva* junto a *Principal*, luego *En paralelo, siempre en marcha*, y añade la tecla.
 
+**Repetir solo algunos pasos:** selecciónalos, clic derecho y *Meter en un bucle*.
+
+**Descubrir por qué no se hace clic en algo:** pulsa el ojo de la píldora durante la reproducción.
+
 **Recibir un mensaje:** pega en los ajustes un webhook de Discord o la dirección de un tema de [ntfy.sh](https://ntfy.sh). La dirección se queda en tu PC.
 
 ## Conviene saber
 
 - LazyLoop está hecho para **Windows 11**. Otras versiones no están probadas.
 - El exe no está firmado. Si Windows te avisa, elige *Más información* y luego *Ejecutar de todas formas*. Smart App Control bloquea por completo los programas sin firmar.
-- Para leer números usa el reconocimiento de texto de Windows. Si falta, LazyLoop te dice qué añadir.
+- Los números y textos los lee el reconocimiento de texto de Windows. Si falta, LazyLoop te dice qué añadir. Una letra muy decorativa se encuentra mejor como imagen.
 - Un programa con permisos de administrador solo se puede controlar si LazyLoop también los tiene.
 - Si un juego devuelve una imagen negra, ponlo en ventana sin bordes en lugar de pantalla completa.
 - Algunos programas y juegos no permiten macros. Consulta antes sus reglas.

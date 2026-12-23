@@ -2894,9 +2894,22 @@ mod tests {
         assert!(frame(&mut u, |u| u.key_pressed(VK_DELETE)));
     }
 
-    /// 5000 Bilder mit wechselnden Texten, Größen und Bildern dürfen weder Speicher noch Handles ansammeln.
+    /// Eigener Prozess, weil sonst der Speicher der anderen Tests mitzählt.
     #[test]
     fn hours_of_frames_do_not_grow() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ui::tests::frames_run", "--ignored", "--nocapture"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        println!("{text}");
+        assert!(out.status.success() && text.contains("1 passed"), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// 5000 Bilder mit wechselnden Texten, Größen und Bildern dürfen weder Speicher noch Handles ansammeln.
+    #[test]
+    #[ignore = "hours_of_frames_do_not_grow startet ihn im eigenen Prozess"]
+    fn frames_run() {
         use windows::Win32::System::Threading::*;
         let usage = || unsafe {
             let p = GetCurrentProcess();

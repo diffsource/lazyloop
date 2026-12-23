@@ -3,7 +3,7 @@
 <h1 align="center">LazyLoop</h1>
 
 <p align="center"><b>Ein kleiner Makro-Rekorder für Windows 11, der sieht, was auf dem Bildschirm ist.</b><br>
-Maus und Tastatur aufnehmen, auf Bilder klicken, Zahlen lesen und mehrere Abläufe gleichzeitig laufen lassen.</p>
+Maus und Tastatur aufnehmen, auf Bilder und Texte klicken, Zahlen lesen und mehrere Abläufe gleichzeitig laufen lassen.</p>
 
 <p align="center">
 <a href="../README.md">English</a> ·
@@ -16,7 +16,7 @@ Maus und Tastatur aufnehmen, auf Bilder klicken, Zahlen lesen und mehrere Abläu
 
 ![LazyLoop mit einem aufgenommenen Makro, seinen Schritten und einem Bild-Schritt rechts](images/de/main.jpg)
 
-Du lehnst dich zurück, LazyLoop wiederholt. Es ist eine einzelne exe mit rund 2,5 MB, geschrieben in Rust. Keine Installation, kein Konto, keine Telemetrie.
+Du lehnst dich zurück, LazyLoop wiederholt. Es ist eine einzelne exe mit rund 2,8 MB, geschrieben in Rust. Keine Installation, kein Konto, keine Telemetrie.
 
 ## Was es kann
 
@@ -24,8 +24,11 @@ Du lehnst dich zurück, LazyLoop wiederholt. Es ist eine einzelne exe mit rund 2
 | --- | --- |
 | **Aufnehmen und ändern** | Klicks, Tasten, getippter Text, Scrollen, Ziehen und Kameradrehungen werden zu Schritten, die du ändern, verschieben, kopieren und ausschalten kannst. |
 | **Auf Bilder klicken** | Zieh einen Rahmen um einen Knopf, und LazyLoop klickt ihn an, wo er auch auftaucht. Auf Wunsch alle Treffer auf einmal oder auch in anderer Größe. |
+| **Auf Texte klicken** | Schreib hin, was auf dem Knopf steht, und LazyLoop klickt ihn an, ganz ohne Screenshot. Das klappt auch, wenn der Knopf mal größer oder anders gefärbt ist. |
+| **Sehen, was es sieht** | Die Live-Ansicht zeichnet Rahmen um alles, was LazyLoop erkennt, und zeigt, wie sicher es ist. So siehst du sofort, warum etwas nicht angeklickt wird. |
 | **Auf Farben warten, Zahlen lesen** | Weitermachen, wenn ein Punkt die Farbe wechselt oder ein Zähler `500`, `10K` oder `2,5M` erreicht. |
-| **Mit Wenn-dann entscheiden** | Ein Schritt achtet auf mehrere Bilder, Farben und Zahlen zugleich und startet den passenden Ablauf. |
+| **Mit Wenn-dann entscheiden** | Ein Schritt achtet auf mehrere Bilder, Texte, Farben und Zahlen zugleich und startet den passenden Ablauf. |
+| **Schleifen und Zähler** | Wiederhol nur ein paar Schritte, verlass die Schleife, sobald ein Bild auftaucht, oder mach bei jedem zehnten Mal etwas extra. |
 | **Zwei Dinge gleichzeitig** | Ein Nebenablauf drückt alle paar Sekunden eine Taste, während der Hauptablauf auf ein Bild wartet. Die Klicks kommen sich nie in die Quere. |
 | **In einem Fenster bleiben** | Binde ein Makro an ein Programm. Positionen und Bilder wachsen mit, wenn das Fenster eine andere Größe hat, und andere Fenster bleiben unberührt. |
 | **Sich selbst befreien** | Wird immer wieder dasselbe angeklickt, ohne dass sich etwas tut, beginnt das Makro von vorn oder startet einen Ablauf deiner Wahl. |
@@ -42,6 +45,8 @@ Du lehnst dich zurück, LazyLoop wiederholt. Es ist eine einzelne exe mit rund 2
 | ![Wenn-dann-Schritt mit einer Zahl und einem Bild](images/de/if-then.jpg) | ![Statistik mit Laufzeit, Treffern und den letzten 14 Tagen](images/de/stats.jpg) |
 | **Hilfe beim Festhängen, Fenstergröße, Zeitplan** | **Acht Farbwelten, hell und dunkel** |
 | ![Optionen eines Makros](images/de/options.jpg) | ![Einstellungen mit Farbwelten, Akzentfarbe und Deckkraft](images/de/themes.jpg) |
+| **Schleifen und Zähler** | **Live-Ansicht: Grün ist gefunden, Orange zu unähnlich** |
+| ![Verschachtelte Schleifen, ein Text-Schritt und ein Zähler](images/de/loops.jpg) | ![Rahmen um erkannte Knöpfe und Texte mit Prozentzahl](images/de/live.jpg) |
 
 Solange ein Makro läuft, zeigt eine kleine Pille, was gerade passiert, und weicht von allein aus:
 
@@ -66,13 +71,17 @@ Die Tasten lassen sich in den Einstellungen ändern, genauso die Sprache: Englis
 
 **Nebenbei eine Taste drücken:** neben *Hauptablauf* auf *+ Ablauf*, dann *Nebenbei, läuft ständig mit*, und die Taste hinzufügen.
 
+**Nur einige Schritte wiederholen:** markieren, Rechtsklick, *In Schleife packen*.
+
+**Herausfinden, warum etwas nicht angeklickt wird:** beim Abspielen auf das Auge in der Pille klicken.
+
 **Eine Nachricht bekommen:** in den Einstellungen einen Discord-Webhook oder ein Thema von [ntfy.sh](https://ntfy.sh) einfügen. Die Adresse bleibt auf deinem PC.
 
 ## Gut zu wissen
 
 - LazyLoop ist für **Windows 11** gemacht. Andere Versionen sind nicht getestet.
 - Die exe ist nicht signiert. Warnt Windows davor, wähl *Weitere Informationen* und dann *Trotzdem ausführen*. Smart App Control blockiert unsignierte Programme ganz.
-- Zahlen liest die Texterkennung von Windows. Fehlt sie, sagt LazyLoop, was du hinzufügen musst.
+- Zahlen und Texte liest die Texterkennung von Windows. Fehlt sie, sagt LazyLoop, was du hinzufügen musst. Sehr verspielte Schrift findet es als Bild besser.
 - Ein Programm mit Adminrechten lässt sich nur steuern, wenn auch LazyLoop als Administrator läuft.
 - Liefert ein Spiel ein schwarzes Bild, stell es auf randloses Fenster statt Vollbild.
 - Manche Programme und Spiele erlauben keine Makros. Schau vorher in ihre Regeln.
