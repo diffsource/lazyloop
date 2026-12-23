@@ -13,6 +13,7 @@ use crate::phone;
 use crate::player::{seconds_today, until_clock};
 use crate::stats::{self, Day};
 use crate::ui::{id, Item, Kind, Theme, Ui};
+use crate::update::{self, Update};
 use crate::window;
 use std::time::Instant;
 
@@ -637,6 +638,13 @@ impl App {
 
         let mut foot = c.cut_bottom(5.0 * 36.0 + 12.0);
         foot.cut_top(4.0);
+        if let Update::Ready(v) = &self.update {
+            let b = c.cut_bottom(40.0);
+            let b = R::new(b.x + 8.0, b.y + 4.0, b.w - 16.0, 32.0);
+            if ui.button(id("update", 0), b, Some(ic::REFRESH), &tf!("Auf {} aktualisieren", v), Kind::Primary) {
+                self.cmds.push(Cmd::Restart);
+            }
+        }
         c.cut_top(4.0);
         let n = self.doc.macros.len();
         let sid = id("macros", 0);
@@ -797,30 +805,36 @@ impl App {
 
         let chip = self.target_chip(ui, R::new(r.x + 4.0, r.y + 41.0, 260.0, 24.0));
         let line = summary(self.doc.trk(), self.doc.mac().repeat.speed);
-        let more = tr("Optionen");
-        let ow = ui.g.measure(more, 12.0, 600) + 38.0;
-        let opts = R::new(r.right() - ow, chip.y, ow, chip.h);
-        ui.g.text(&line, R::new(chip.right() + 8.0, chip.y, opts.x - chip.right() - 16.0, chip.h), 12.0, 400, text2, Al::L);
-        self.solid.push(opts);
-        let resp = ui.hit(id("options", 0), opts);
-        if self.options || resp.hover {
-            let c = if self.options { ui.t.press } else { ui.t.hover };
-            ui.g.fill(opts, 9.0, c);
-        }
-        let c = if self.options { ui.t.text } else { text2 };
-        ui.g.icon(ic::TUNE, R::new(opts.x + 8.0, opts.y, 14.0, opts.h), 12.0, c);
-        ui.g.text(more, R::new(opts.x + 28.0, opts.y, ow - 30.0, opts.h), 12.0, 600, c, Al::L);
+        let mut tools = R::new(r.x, chip.y, r.w, chip.h);
+        let (opts, options, hover) = self.tool(ui, &mut tools, "options", ic::TUNE, tr("Optionen"), self.options);
+        let (exp, export, _) = self.tool(ui, &mut tools, "export", ic::EXPORT, tr("Exportieren"), false);
+        ui.g.text(&line, R::new(chip.right() + 8.0, chip.y, exp.x - chip.right() - 16.0, chip.h), 12.0, 400, text2, Al::L);
         // Ein Punkt heißt: Hier ist etwas eingeschaltet, das man sonst nicht sieht.
         let m = self.doc.mac();
         if m.guard.on || m.plan.on || m.next.is_some() || m.fit.is_some_and(|f| f.mode != FitMode::Off) {
             let blue = ui.t.blue;
             ui.g.circle(opts.x + 23.0, opts.y + 7.0, 3.0, blue);
         }
-        ui.tip(opts, resp.hover, tr("Hilfe beim Festhängen, Fenstergröße, Zeitplan"));
-        if resp.clicked {
+        ui.tip(opts, hover, tr("Hilfe beim Festhängen, Fenstergröße, Zeitplan"));
+        if options {
             ui.blur();
             self.options = !self.options;
             self.doc.clear_sel();
+        }
+        if export {
+            ui.blur();
+            let items = vec![
+                item(ic::EXPORT, tr("Als Datei speichern")),
+                item(ic::SAVE, tr("In den Configs speichern")),
+                item(ic::FOLDER, tr("Alle Makros exportieren")),
+            ];
+            ui.open_menu(id("exportmenu", 0), exp.x, exp.bottom() + 6.0, items);
+        }
+        match ui.take_menu(id("exportmenu", 0)) {
+            Some(0) => self.cmds.push(Cmd::Export(cur)),
+            Some(1) => self.save_config(cur),
+            Some(2) => self.cmds.push(Cmd::ExportAll),
+            _ => {}
         }
 
         let history = [
@@ -838,6 +852,22 @@ impl App {
         if ui.button(id("add", 0), add, Some(ic::ADD), label, Kind::Plain) {
             open_add_menu(ui, add.x, add.bottom() + 6.0);
         }
+    }
+
+    /// Kleiner Knopf der zweiten Kopfzeile am rechten Rand von `a`. Liefert Platz, Klick und ob die Maus darauf steht.
+    fn tool(&mut self, ui: &mut Ui, a: &mut R, name: &str, icon: char, label: &str, on: bool) -> (R, bool, bool) {
+        let b = a.cut_right(ui.g.measure(label, 12.0, 600) + 38.0);
+        a.cut_right(4.0);
+        self.solid.push(b);
+        let resp = ui.hit(id(name, 0), b);
+        if on || resp.hover {
+            let c = if on { ui.t.press } else { ui.t.hover };
+            ui.g.fill(b, 9.0, c);
+        }
+        let c = if on { ui.t.text } else { ui.t.text2 };
+        ui.g.icon(icon, R::new(b.x + 8.0, b.y, 14.0, b.h), 12.0, c);
+        ui.g.text(label, R::new(b.x + 28.0, b.y, b.w - 30.0, b.h), 12.0, 600, c, Al::L);
+        (b, resp.clicked, resp.hover)
     }
 
     /// Eigene globale Taste des Makros, am rechten Rand von `a`.
@@ -2087,6 +2117,8 @@ impl App {
             Act::Settings => self.open_view(View::Settings),
             Act::Log => self.open_view(View::Log),
             Act::Config(file, data) => self.restore_config(&file, &data),
+            Act::Reveal(path) => self.cmds.push(Cmd::Reveal(path)),
+            Act::Restart => self.cmds.push(Cmd::Restart),
             Act::Track(tid) => {
                 if let Some(t) = self.doc.mac().tracks.iter().position(|t| t.id == tid) {
                     self.doc.open_track(t);
@@ -2677,6 +2709,7 @@ impl App {
         }
 
         self.phone_group(ui, &mut p, &mut s.phone);
+        self.update_group(ui, &mut p, &mut s.update);
 
         let hint = tr("Läuft ein Programm mit Adminrechten, kann LazyLoop es nur steuern, wenn du auch LazyLoop als Administrator startest.");
         ui.g.icon(ic::SHIELD, R::new(p.x + 14.0, p.y, 20.0, 18.0), 16.0, orange);
@@ -2736,6 +2769,31 @@ impl App {
         }
         if reset {
             *s = Phone { url: std::mem::take(&mut s.url), ..base };
+        }
+    }
+
+    fn update_group(&mut self, ui: &mut Ui, p: &mut Page, auto: &mut bool) {
+        if p.group(ui, 6, tr("Updates"), 2) {
+            *auto = Settings::default().update;
+        }
+        p.toggle(ui, "setupdate", tr("Automatisch aktualisieren"), tr("Lädt neue Versionen von GitHub. Sie gelten ab dem nächsten Start."), auto);
+        let line = match &self.update {
+            Update::Unknown => tr("Noch nicht nachgesehen.").into(),
+            Update::Search => tr("Sieht auf GitHub nach …").into(),
+            Update::Load(v) => tf!("{} wird geladen …", v),
+            Update::Current => tr("Das ist die neueste.").into(),
+            Update::Ready(v) => tf!("{} liegt bereit und gilt ab dem nächsten Start.", v),
+            Update::Failed(e) => e.clone(),
+        };
+        let ready = matches!(self.update, Update::Ready(_));
+        let label = match () {
+            _ if ready => tr("Neu starten"),
+            _ if self.update.busy() => tr("Läuft …"),
+            _ => tr("Jetzt suchen"),
+        };
+        let r = p.line(ui, &tf!("Version {}", update::VERSION), &line, 130.0, 32.0);
+        if ui.button(id("updatenow", 0), r, None, label, if ready { Kind::Primary } else { Kind::Plain }) && !self.update.busy() {
+            self.cmds.push(if ready { Cmd::Restart } else { Cmd::Update });
         }
     }
 
@@ -3169,14 +3227,14 @@ mod tests {
         r.click(934.0, 231.0);
         assert_eq!(std::mem::take(&mut r.a.cmds), [Cmd::Autostart(true)]);
         // Im höheren Fenster ist auch der Rest zu sehen.
-        r.h = 2400.0;
-        r.ui.g.resize(WIN_W as u32, 2400, 1.0).unwrap();
+        r.h = 2800.0;
+        r.ui.g.resize(WIN_W as u32, 2800, 1.0).unwrap();
         r.frame();
         r.click(886.0, 809.0 + 2.0 * 54.0 + 74.0 + Ui::skins_height(688.0));
         r.key(0x7A);
         assert_eq!(r.a.settings.record_vk, 0x7A);
         // Adresse fürs Handy: Unsinn wird abgelehnt, eine echte ist danach nicht mehr zu sehen.
-        let y = r.a.set_h + HEAD_H - 4.0 - 77.0;
+        let y = r.a.set_h + HEAD_H - 4.0 - 77.0 - 154.0;
         r.click(850.0, y);
         r.typed("handy");
         r.key(VK_ENTER);
@@ -3186,7 +3244,22 @@ mod tests {
         r.typed("https://ntfy.sh/probe");
         r.key(VK_ENTER);
         assert_eq!((r.a.settings.phone.url.as_str(), r.a.phone_draft.as_str()), ("https://ntfy.sh/probe", ""));
-        r.click(100.0, 2362.0);
+        // Updates: Schalter, dann suchen, während der Suche nichts und danach neu starten
+        let y = r.a.set_h + HEAD_H - 4.0 - 77.0;
+        r.click(934.0, y - 54.0);
+        assert!(!r.a.settings.update);
+        for (now, want) in [
+            (Update::Unknown, vec![Cmd::Update]),
+            (Update::Search, vec![]),
+            (Update::Failed("Keine Verbindung.".into()), vec![Cmd::Update]),
+            (Update::Ready("9.0.0".into()), vec![Cmd::Restart]),
+        ] {
+            r.a.updated(now);
+            r.frame();
+            r.click(890.0, y);
+            assert_eq!(std::mem::take(&mut r.a.cmds), want);
+        }
+        r.click(100.0, 2762.0);
         assert_eq!(r.a.view, View::Macro);
     }
 
@@ -3261,6 +3334,28 @@ mod tests {
         r.a.doc.delete_macro(1);
         r.click(660.0, 184.0);
         assert_eq!((r.a.view, r.a.doc.mac().name.as_str()), (View::Macro, "Taste wiederholen"));
+    }
+
+    #[test]
+    fn export_and_update_are_easy_to_find() {
+        let mut r = Rig::new();
+        let right = WIN_W - PAD;
+        let opts = r.ui.g.measure("Optionen", 12.0, 600) + 38.0;
+        for (n, want) in [(0, vec![Cmd::Export(0)]), (2, vec![Cmd::ExportAll])] {
+            r.click(right - opts - 40.0, 63.0);
+            r.menu(n);
+            assert_eq!(std::mem::take(&mut r.a.cmds), want);
+        }
+        r.click(right - opts - 40.0, 63.0);
+        r.menu(1);
+        assert_eq!((r.a.view, r.a.configs.len()), (View::Configs, 1));
+        r.a.open_view(View::Macro);
+        // Der Knopf in der Seitenleiste bleibt, wenn die Meldung weg ist.
+        r.a.updated(Update::Ready("9.0.0".into()));
+        r.a.toast = None;
+        r.frame();
+        r.click(100.0, 437.0);
+        assert_eq!(std::mem::take(&mut r.a.cmds), [Cmd::Restart]);
     }
 
     #[test]

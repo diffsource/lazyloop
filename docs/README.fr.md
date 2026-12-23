@@ -33,6 +33,7 @@ Détendez-vous, LazyLoop se charge de répéter. C’est un seul fichier exe d�
 | **Prévenir votre téléphone** | Discord ou ntfy vous avertit quand une macro se termine, se bloque ou perd sa fenêtre, avec une image de la fenêtre si vous le souhaitez. |
 | **Vous laisser la place** | Dès que vous touchez la souris ou le clavier, la macro se met en pause. Elle reprend après quelques secondes de calme. |
 | **Garder ses configs** | Enregistrez les macros terminées avec leurs images dans l’onglet Configs, rechargez-les en un clic et partagez-les sous forme de fichier. |
+| **Rester à jour** | Les nouvelles versions sont téléchargées depuis GitHub, vérifiées avec leur SHA-256 et utilisées au prochain démarrage. Vous pouvez le désactiver. |
 
 ## Vu de plus près
 
@@ -78,9 +79,9 @@ Les touches se changent dans les réglages, tout comme la langue : anglais, alle
 
 ## Vos données
 
-Macros, images, réglages, statistiques et journal se trouvent dans `%APPDATA%\LazyLoop`. S’il existe un dossier `daten` à côté de l’exe, LazyLoop l’utilise et devient ainsi portable. Rien ne quitte votre PC, sauf les messages que vous configurez vous-même.
+Macros, images, réglages, statistiques et journal se trouvent dans `%APPDATA%\LazyLoop`. S’il existe un dossier `daten` à côté de l’exe, LazyLoop l’utilise et devient ainsi portable. LazyLoop ne se connecte à Internet que pour demander à GitHub s’il existe une nouvelle version, ce que vous pouvez désactiver dans les réglages, et pour envoyer les messages que vous configurez vous-même.
 
-Exportez une macro avec ses images dans un fichier `.lazyloop` pour la partager. Ceci en lance une directement :
+*Exporter* enregistre une macro avec ses images dans un fichier `.lazyloop`, ou toutes vos macros à la fois. Un planning arrive désactivé, pour que rien ne démarre par surprise. Ceci lance une macro directement :
 
 ```powershell
 LazyLoop.exe --import "Ma macro.lazyloop" --start "Ma macro"

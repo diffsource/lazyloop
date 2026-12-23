@@ -33,6 +33,7 @@ You lean back, LazyLoop does the repeating. It is a single exe of about 2.5 MB, 
 | **Message your phone** | Discord or ntfy tells you when a macro ends, gets stuck or loses its window, with a picture of the window if you like. |
 | **Make room for you** | Touch the mouse or keyboard and the macro pauses. It continues after a few seconds of quiet. |
 | **Keep your configs** | Save finished macros with their images in the Configs tab, load them again with one click and share them as a file. |
+| **Stay up to date** | New versions are downloaded from GitHub, checked against their SHA-256 and used from the next start. You can switch that off. |
 
 ## A closer look
 
@@ -78,9 +79,9 @@ You can change the keys in the settings. The settings also switch the language: 
 
 ## Your data
 
-Macros, images, settings, statistics and the log are stored in `%APPDATA%\LazyLoop`. If there is a folder called `daten` next to the exe, LazyLoop uses that one, which makes it portable. Nothing leaves your PC, except the messages you set up yourself.
+Macros, images, settings, statistics and the log are stored in `%APPDATA%\LazyLoop`. If there is a folder called `daten` next to the exe, LazyLoop uses that one, which makes it portable. LazyLoop only goes online to ask GitHub for a new version, which you can switch off in the settings, and to send the messages you set up yourself.
 
-Export a macro together with its images as a `.lazyloop` file to share it. This starts one directly:
+*Export* saves a macro together with its images as a `.lazyloop` file, or all of your macros at once. A schedule arrives switched off, so nothing starts by surprise. This starts a macro directly:
 
 ```powershell
 LazyLoop.exe --import "My macro.lazyloop" --start "My macro"

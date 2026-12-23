@@ -490,6 +490,8 @@ pub struct Settings {
     pub default_accuracy: f32,
     pub default_timeout_s: u32,
     pub log: bool,
+    /// Neue Versionen von allein laden.
+    pub update: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -589,6 +591,7 @@ impl Default for Settings {
             default_accuracy: 0.9,
             default_timeout_s: 10,
             log: true,
+            update: true,
         }
     }
 }
@@ -660,7 +663,11 @@ impl Store {
         let mut bilder = std::collections::BTreeMap::new();
         for f in makro.images_mut() {
             if !bilder.contains_key(f) {
-                bilder.insert(f.clone(), b64_encode(&std::fs::read(self.image(f))?));
+                let data = std::fs::read(self.image(f)).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => invalid(&tf!("Das Bild „{}“ fehlt.", f.trim_end_matches(".png"))),
+                    _ => e,
+                })?;
+                bilder.insert(f.clone(), b64_encode(&data));
             }
         }
         let data = serde_json::to_vec_pretty(&Bundle { format: 1, makro, bilder }).map_err(std::io::Error::other)?;
@@ -767,9 +774,14 @@ impl Store {
 
     /// Schreibt erst in eine temporäre Datei, damit ein Absturz nie ein halbes Makro hinterlässt.
     fn write(&self, path: PathBuf, data: &[u8]) -> std::io::Result<()> {
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, data)?;
-        std::fs::rename(tmp, path)
+        // Angehängt statt ersetzt: Beim Export könnte daneben eine fremde Datei auf .tmp enden.
+        let mut tmp = path.clone().into_os_string();
+        tmp.push(".tmp");
+        let r = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, path));
+        if r.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        r
     }
 
     pub fn save(&self, m: &Macro) -> std::io::Result<()> {

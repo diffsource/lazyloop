@@ -89,7 +89,7 @@ impl App {
                 self.show(Tone::Good, tf!("„{}“ ist in den Configs gespeichert.", stem(&file)), act);
                 self.select_config(Some(file));
             }
-            Err(e) => self.say(Tone::Bad, tf!("Speichern hat nicht geklappt: {} Fehlt vielleicht ein Bild im Makro?", e)),
+            Err(e) => self.say(Tone::Bad, tf!("Speichern hat nicht geklappt: {}", e)),
         }
     }
 

@@ -33,6 +33,7 @@ Du lehnst dich zurück, LazyLoop wiederholt. Es ist eine einzelne exe mit rund 2
 | **Nachricht aufs Handy** | Discord oder ntfy meldet, wenn ein Makro endet, festhängt oder sein Fenster verliert, auf Wunsch mit einem Bild vom Fenster. |
 | **Platz machen** | Sobald du Maus oder Tastatur benutzt, macht das Makro Pause. Nach ein paar ruhigen Sekunden geht es weiter. |
 | **Configs sammeln** | Speichere fertige Makros samt Bildern im Tab Configs, lade sie mit einem Klick wieder und gib sie als Datei weiter. |
+| **Aktuell bleiben** | Neue Versionen kommen von GitHub, werden mit ihrer SHA-256-Prüfsumme verglichen und gelten ab dem nächsten Start. Das lässt sich ausschalten. |
 
 ## Ein genauerer Blick
 
@@ -78,9 +79,9 @@ Die Tasten lassen sich in den Einstellungen ändern, genauso die Sprache: Englis
 
 ## Deine Daten
 
-Makros, Bilder, Einstellungen, Statistik und Protokoll liegen in `%APPDATA%\LazyLoop`. Gibt es neben der exe einen Ordner `daten`, benutzt LazyLoop diesen und ist damit portabel. Nichts verlässt deinen PC, außer den Nachrichten, die du selbst einrichtest.
+Makros, Bilder, Einstellungen, Statistik und Protokoll liegen in `%APPDATA%\LazyLoop`. Gibt es neben der exe einen Ordner `daten`, benutzt LazyLoop diesen und ist damit portabel. Ins Internet geht LazyLoop nur, um bei GitHub nach einer neuen Version zu fragen, was du in den Einstellungen ausschalten kannst, und für die Nachrichten, die du selbst einrichtest.
 
-Ein Makro lässt sich samt Bildern als `.lazyloop`-Datei exportieren und weitergeben. So startet es direkt:
+*Exportieren* speichert ein Makro samt Bildern als `.lazyloop`-Datei oder gleich alle deine Makros. Ein Zeitplan kommt ausgeschaltet an, damit nichts überraschend startet. So startet ein Makro direkt:
 
 ```powershell
 LazyLoop.exe --import "Mein Makro.lazyloop" --start "Mein Makro"

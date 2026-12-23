@@ -14,6 +14,7 @@ use crate::model::*;
 use crate::ocr;
 use crate::player::{Done, Progress, Tally};
 use crate::stats::{self, Day, Stats};
+use crate::update::Update;
 use crate::vision::{self, Frame, Template};
 use crate::window;
 use std::collections::{BTreeSet, HashMap};
@@ -100,6 +101,12 @@ pub enum Cmd {
     Test(usize),
     Folder,
     Export(usize),
+    /// Jedes Makro als eigene Datei in einen Ordner.
+    ExportAll,
+    /// Nach einer neuen Version suchen.
+    Update,
+    /// Neu starten, damit die neue Version gilt.
+    Restart,
     ImportMacro,
     ImportPics,
     /// Dateien zu den Configs legen.
@@ -140,6 +147,9 @@ pub enum Act {
     Track(String),
     /// Vorigen Inhalt einer Config zurückschreiben.
     Config(String, Vec<u8>),
+    /// Datei im Explorer zeigen.
+    Reveal(PathBuf),
+    Restart,
 }
 
 pub struct Toast {
@@ -289,6 +299,7 @@ pub struct App {
     pub autostart: bool,
     /// Eine Probenachricht ist unterwegs.
     pub testing: bool,
+    pub update: Update,
     pub sizes: HashMap<String, Option<(u32, u32)>>,
     /// Geänderte Bilddateien, die neu geladen werden müssen.
     pub stale: Vec<PathBuf>,
@@ -475,6 +486,7 @@ impl App {
             stats_dirty: false,
             autostart: false,
             testing: false,
+            update: Update::default(),
             sizes: HashMap::new(),
             stale: vec![],
             pics: vec![],
@@ -502,6 +514,19 @@ impl App {
 
     pub fn say(&mut self, tone: Tone, text: impl Into<String>) {
         self.show(tone, text.into(), None);
+    }
+
+    /// Neuer Stand bei der Suche nach Updates.
+    pub fn updated(&mut self, u: Update) {
+        if let Update::Ready(v) = &u {
+            self.log.line(&tf!("LazyLoop {} ist geladen und gilt ab dem nächsten Start", v));
+            // Sonst erinnert nur der Knopf in der Seitenleiste.
+            if matches!(self.mode, Mode::Idle) {
+                let text = tf!("LazyLoop {} ist da und gilt ab dem nächsten Start.", v);
+                self.show(Tone::Good, text, Some((tr("Neu starten"), Act::Restart)));
+            }
+        }
+        self.update = u;
     }
 
     pub fn open_view(&mut self, v: View) {
@@ -1383,11 +1408,54 @@ impl App {
         }
     }
 
+    /// Eine oder mehrere Dateien, zum Beispiel aus „Alle Makros exportieren“.
+    pub fn import_macros(&mut self, paths: &[PathBuf]) {
+        let good = paths.iter().filter(|p| self.import_macro(p).is_some()).count();
+        // Bei einer Datei oder wenn gar nichts ging, steht die passende Meldung schon da.
+        if paths.len() > 1 && good > 0 {
+            let (n, bad) = (plural(good, "Makro|Makros"), paths.len() - good);
+            if bad == 0 {
+                self.say(Tone::Good, tf!("{} importiert.", n));
+            } else {
+                self.say(Tone::Info, tf!("{} importiert, {} nicht lesbar.", n, bad));
+            }
+        }
+    }
+
     pub fn export_macro(&mut self, i: usize, to: &Path) {
         let Some(m) = self.doc.macros.get(i) else { return };
         match self.store.export(m, to) {
-            Ok(()) => self.say(Tone::Good, tf!("Gespeichert als „{}“.", to.file_name().map_or("".into(), |n| n.to_string_lossy()))),
-            Err(e) => self.say(Tone::Bad, tf!("Exportieren hat nicht geklappt: {} Fehlt vielleicht ein Bild im Makro?", e)),
+            Ok(()) => {
+                let mut text = tf!("Gespeichert als „{}“.", to.file_name().map_or("".into(), |n| n.to_string_lossy()));
+                if let Some(n) = m.next.as_ref().and_then(|id| self.doc.find(id)) {
+                    text += &tf!(" „{}“ startet danach, exportier es am besten mit.", n.name);
+                }
+                self.show(Tone::Good, text, Some((tr("Im Ordner zeigen"), Act::Reveal(to.into()))));
+            }
+            Err(e) => self.say(Tone::Bad, tf!("Exportieren hat nicht geklappt: {}", e)),
+        }
+    }
+
+    /// Schreibt jedes Makro, das Schritte hat, als eigene Datei. Was schon im Ordner liegt, bleibt, wie es ist.
+    pub fn export_all(&mut self, dir: &Path) {
+        let (mut last, mut good, mut bad) = (None, 0, vec![]);
+        for m in self.doc.macros.iter().filter(|m| m.tracks.iter().any(|t| !t.steps.is_empty())) {
+            let name = clean_name(&m.name).unwrap_or_else(|| tr("Makro").into());
+            let to = dir.join(free_name(&name, |n| dir.join(format!("{n}.lazyloop")).exists()) + ".lazyloop");
+            match self.store.export(m, &to) {
+                Ok(()) => {
+                    last = Some(to);
+                    good += 1;
+                }
+                Err(e) => bad.push(format!("„{name}“: {e}")),
+            }
+        }
+        let act = last.map(|p| (tr("Im Ordner zeigen"), Act::Reveal(p)));
+        let done = tf!("{} exportiert.", plural(good, "Makro|Makros"));
+        match (good, bad.len()) {
+            (0, 0) => self.say(Tone::Info, tr("Deine Makros sind noch leer, da gibt es nichts zu exportieren.")),
+            (_, 0) => self.show(Tone::Good, done, act),
+            _ => self.show(Tone::Bad, done + &tf!(" Nicht geklappt: {}", bad.join(" ")), act),
         }
     }
 
@@ -1408,9 +1476,7 @@ impl App {
         if self.view == View::Configs {
             self.add_configs(&macros);
         } else {
-            for m in &macros {
-                self.import_macro(m);
-            }
+            self.import_macros(&macros);
         }
         if !pics.is_empty() {
             self.import_pics(&pics);
@@ -1443,6 +1509,8 @@ pub struct Order {
     pub start: Option<String>,
     /// Kein Fenster zeigen, nur das Symbol neben der Uhr. So startet LazyLoop mit Windows.
     pub quiet: bool,
+    /// Das Fenster zeigen, auch wenn LazyLoop sonst ohne startet.
+    pub show: bool,
 }
 
 impl Order {
@@ -1455,6 +1523,7 @@ impl Order {
                 "--import" => o.import.extend(it.next().map(PathBuf::from)),
                 "--start" => o.start = it.next(),
                 "--tray" => o.quiet = true,
+                "--show" => o.show = true,
                 _ if a.to_lowercase().ends_with(".lazyloop") => o.import.push(a.into()),
                 _ => {}
             }
@@ -1729,6 +1798,10 @@ impl App {
                 }
                 a.open_view(View::Log);
             }),
+            ("update", |a| {
+                a.doc.select_only(4);
+                a.updated(Update::Ready("1.3.0".into()));
+            }),
             ("einstellungen", |a| {
                 a.settings.phone.url = "https://ntfy.sh/beispiel".into();
                 a.view = View::Settings;
@@ -1804,7 +1877,7 @@ impl App {
                 let (w, h) = match *name {
                     "schmal" => (MIN_W, MIN_H),
                     "einstellungen" | "optionen" | "statistik" | "zahl" if margin > 0.0 => (WIN_W, 860.0),
-                    "einstellungen" => (WIN_W, 2620.0),
+                    "einstellungen" => (WIN_W, 2780.0),
                     "optionen" => (WIN_W, 1060.0),
                     "statistik" | "zahl" => (WIN_W, 860.0),
                     _ => a.shape.size(),
@@ -1976,6 +2049,127 @@ mod tests {
         assert_eq!(b.store.load_all(), b.doc.macros);
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(dir2).unwrap();
+    }
+
+    /// Ein Makro, in dem alles vorkommt, kommt auf jedem Weg unverändert in einem leeren LazyLoop an.
+    #[test]
+    fn everything_travels_with_the_file() {
+        let dir = std::env::temp_dir().join(format!("lazyloop-reise-{}", new_id()));
+        let mut a = App::demo_in(&dir);
+        a.settings.phone.url = "https://ntfy.sh/streng-geheim".into();
+        let extra = "Grüße 你好 🙂.png";
+        std::fs::write(a.store.image(extra), frame(33, 21).png(Some((1280, 720))).unwrap()).unwrap();
+        a.doc.macros.truncate(3);
+        let next = a.doc.macros[1].id.clone();
+        let m = &mut a.doc.macros[0];
+        // Auch das Bild eines ausgeschalteten Schritts in einem Ablauf auf Abruf
+        let mut off = Step::new(
+            Action::Image(ImageStep {
+                file: extra.into(),
+                accuracy: 0.87,
+                area: Some(Area { x: -1920, y: 5, w: 300, h: 200 }),
+                wait_for: WaitFor::Vanish,
+                found: Found::Nothing,
+                offset: (-7, 9),
+                all: false,
+                any_size: true,
+                timeout_ms: None,
+                missing: Missing::Skip(3),
+            }),
+            123,
+        );
+        off.enabled = false;
+        m.tracks[3].steps.push(off);
+        let mut number = number_case(Area { x: 1, y: 2, w: 30, h: 40 });
+        number.run = Some(m.tracks[2].id.clone());
+        m.tracks[1].steps.extend([
+            Step::new(Action::Path { points: vec![(0, -5, 7), (16, 900, 40)] }, 1),
+            Step::new(Action::Notify { text: "Fertig: \"10K\" \\ 你好".into(), shot: true }, 2),
+            Step::new(Action::Text { text: "Zeile 1\nZeile 2\t🙂".into(), per_char_ms: 9 }, 3),
+            Step::new(Action::Branch(BranchStep { cases: vec![number], timeout_ms: Some(0), missing: Missing::Continue }), 4),
+        ]);
+        m.repeat = Repeat { mode: RepeatMode::Clock, count: 7, duration_s: 77, clock_min: 61, speed: 1.3 };
+        m.target = Some(Target { exe: "spiel.exe".into(), title: "Mein Spiel ä".into() });
+        m.fit = Some(Fit { w: 1280, h: 720, mode: FitMode::Scale });
+        m.guard = Guard { on: true, tries: 4, idle_min: 9, run: Some(m.tracks[3].id.clone()) };
+        m.plan = Plan { on: true, minute: 5, days: 0b101 };
+        m.next = Some(next.clone());
+        // Nur der Zeitplan kommt ausgeschaltet an: Ein fremdes Makro soll nicht von selbst loslaufen.
+        let mut want = m.clone();
+        want.plan.on = false;
+        let pics: BTreeSet<String> = want.clone().images_mut().into_iter().map(|f| f.clone()).collect();
+        assert_eq!(pics.len(), 3);
+
+        let (one, all) = (dir.join("eins.lazyloop"), dir.join("alle"));
+        std::fs::create_dir(&all).unwrap();
+        a.export_macro(0, &one);
+        let t = a.toast.take().unwrap();
+        assert!(t.text.contains("„Taste wiederholen“ startet danach") && matches!(t.act, Some((_, Act::Reveal(_)))), "{}", t.text);
+        a.export_all(&all);
+        assert!(a.toast.as_ref().unwrap().text.starts_with("3 Makros exportiert."));
+        a.save_config(0);
+        let config = a.store.config(a.config.as_ref().unwrap());
+        for (i, way) in [&one, &all.join("Bericht bestätigen.lazyloop"), &config].into_iter().enumerate() {
+            assert!(!std::fs::read_to_string(way).unwrap().contains("streng-geheim"));
+            let (mut b, to) = temp();
+            if i == 2 {
+                b.add_configs(&[way.clone()]);
+                let file = b.config.clone().unwrap();
+                b.load_config(&file);
+            } else {
+                b.import_macro(way);
+            }
+            // So, wie es nach einem Neustart von der Platte kommt.
+            b.flush();
+            assert_eq!(b.store.load_all().iter().find(|m| m.id == want.id), Some(&want), "Weg {i}");
+            for p in &pics {
+                assert!(std::fs::read(b.store.image(p)).unwrap() == std::fs::read(a.store.image(p)).unwrap(), "{p}");
+                Template::load(&b.store.image(p)).unwrap();
+            }
+            // Noch einmal dieselbe Datei legt nichts doppelt an.
+            b.import_macro(way);
+            assert_eq!(std::fs::read_dir(b.store.images()).unwrap().count(), 3);
+            std::fs::remove_dir_all(to).unwrap();
+        }
+
+        // Alle zusammen: Auch das Makro danach ist wieder da.
+        let list = |d: &Path| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+        let (mut b, to) = temp();
+        b.import_macros(&list(&all));
+        assert_eq!(b.toast.as_ref().unwrap().text, "3 Makros importiert.");
+        for m in &a.doc.macros {
+            let mut m = m.clone();
+            m.plan.on = false;
+            assert_eq!(b.doc.find(&m.id), Some(&m));
+        }
+        assert!(b.doc.find(&next).is_some());
+        std::fs::write(dir.join("kaputt.lazyloop"), "nichts").unwrap();
+        b.import_macros(&[one.clone(), dir.join("kaputt.lazyloop")]);
+        assert_eq!(b.toast.as_ref().unwrap().text, "1 Makro importiert, 1 nicht lesbar.");
+        std::fs::remove_dir_all(to).unwrap();
+        // Ein zweiter Export in denselben Ordner überschreibt nichts.
+        a.export_all(&all);
+        assert_eq!(list(&all).len(), 6);
+
+        // Fehlt ein Bild, entsteht keine halbe Datei, und die Meldung nennt es.
+        std::fs::remove_file(a.store.image(extra)).unwrap();
+        let (broken, rest) = (dir.join("halb.lazyloop"), dir.join("rest"));
+        std::fs::create_dir(&rest).unwrap();
+        a.export_macro(0, &broken);
+        assert!(!broken.exists() && a.toast.as_ref().unwrap().text.contains("„Grüße 你好 🙂“ fehlt"));
+        a.export_all(&rest);
+        let t = a.toast.as_ref().unwrap();
+        assert!(t.tone == Tone::Bad && t.text.starts_with("2 Makros exportiert.") && t.text.contains("Bericht bestätigen"), "{}", t.text);
+        assert_eq!(list(&rest).len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn numbers_survive_the_file() {
+        for n in (50..=100).chain([130, 250, 1000]) {
+            let x = n as f32 / 100.0;
+            assert_eq!(serde_json::from_str::<f32>(&serde_json::to_string(&x).unwrap()).unwrap(), x);
+        }
     }
 
     #[test]

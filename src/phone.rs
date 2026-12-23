@@ -89,7 +89,7 @@ fn deliver(n: &Note) -> Result<(), String> {
     }
 }
 
-fn offline() -> String {
+pub fn offline() -> String {
     tr("Keine Verbindung. Prüf dein Internet und versuch es noch einmal.").into()
 }
 
@@ -102,7 +102,7 @@ fn answer(code: u32) -> String {
 }
 
 #[derive(Debug, PartialEq)]
-struct Address {
+pub struct Address {
     discord: bool,
     host: String,
     port: u16,
@@ -111,7 +111,7 @@ struct Address {
 }
 
 impl Address {
-    fn parse(url: &str) -> Option<Address> {
+    pub fn parse(url: &str) -> Option<Address> {
         let url = url.trim();
         let (tls, rest) = match url.strip_prefix("https://") {
             Some(r) => (true, r),
@@ -187,17 +187,28 @@ impl Drop for Handle {
     }
 }
 
-/// Antwortcode, Err heißt keine Verbindung.
-fn request(to: &Address, verb: PCWSTR, head: &str, body: &[u8]) -> Result<u32, ()> {
+/// Eine offene Anfrage. Die Griffe gehen von innen nach außen wieder zu.
+pub struct Request(pub *mut c_void, [Handle; 3]);
+
+/// Bereitet eine Anfrage vor, ohne sie abzuschicken.
+pub fn open(to: &Address, verb: PCWSTR) -> Result<Request, ()> {
     let open = |h: *mut c_void| if h.is_null() { Err(()) } else { Ok(Handle(h)) };
     let (host, path) = (HSTRING::from(&to.host), HSTRING::from(&to.path));
-    let head: Vec<u16> = head.encode_utf16().collect();
     unsafe {
         let s = open(WinHttpOpen(w!("LazyLoop"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
         WinHttpSetTimeouts(s.0, 10_000, 10_000, 30_000, 30_000).map_err(|_| ())?;
         let c = open(WinHttpConnect(s.0, &host, to.port, 0))?;
         let flags = if to.tls { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
         let r = open(WinHttpOpenRequest(c.0, verb, &path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags))?;
+        Ok(Request(r.0, [r, c, s]))
+    }
+}
+
+/// Antwortcode, Err heißt keine Verbindung.
+fn request(to: &Address, verb: PCWSTR, head: &str, body: &[u8]) -> Result<u32, ()> {
+    let head: Vec<u16> = head.encode_utf16().collect();
+    let r = open(to, verb)?;
+    unsafe {
         // Keine Weiterleitung, sonst ginge die Nachricht an eine fremde Adresse.
         let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
         WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&never)).map_err(|_| ())?;

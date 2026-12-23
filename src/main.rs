@@ -29,6 +29,7 @@ mod stats;
 mod theme;
 mod tray;
 mod ui;
+mod update;
 mod view;
 mod vision;
 mod window;
@@ -52,6 +53,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tray::{State, Tray};
 use ui::{Ev, Ui};
+use update::Update;
 use vision::Frame;
 use windows::core::{w, Result, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -82,12 +84,18 @@ const WM_ROOM: u32 = WM_APP + 3;
 const WM_WORK: u32 = WM_APP + 4;
 /// Das Ergebnis der Probenachricht liegt in TESTED.
 const WM_PHONE: u32 = WM_APP + 5;
+/// In NEWS liegt ein neuer Stand der Suche nach Updates.
+const WM_UPDATE: u32 = WM_APP + 6;
 
 const T_WAKE: usize = 1;
 const T_LIVE: usize = 2;
 const T_TRAY: usize = 3;
 /// Zeitplan, Statistik und Zwischenstand.
 const T_CLOCK: usize = 4;
+
+/// So oft sucht LazyLoop nach einer neuen Version, und so bald noch einmal, wenn es nicht geklappt hat.
+const LOOK_EVERY: Duration = Duration::from_secs(6 * 3600);
+const LOOK_AGAIN: Duration = Duration::from_secs(3600);
 
 /// Kennzeichen für Aufträge einer zweiten Instanz.
 const ORDER: usize = 0x4E4F_4348;
@@ -145,10 +153,13 @@ struct Win {
     minute: u32,
     /// Wann der Zeitplan ein Makro zu dieser Minute zuletzt aufgerufen hat.
     planned: HashMap<(String, u32), Instant>,
+    /// Ab dann wieder nach einer neuen Version suchen.
+    look_at: Instant,
 }
 
 /// Antwort auf die Probenachricht.
 static TESTED: Mutex<Option<std::result::Result<(), String>>> = Mutex::new(None);
+static NEWS: Mutex<Option<Update>> = Mutex::new(None);
 
 thread_local! {
     static WIN: RefCell<Option<Win>> = const { RefCell::new(None) };
@@ -159,6 +170,8 @@ thread_local! {
     /// Die Pille geht gerade auf und hat noch keinen Schatten.
     static OPENING: Cell<bool> = const { Cell::new(false) };
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
+    /// Nach dem Beenden gleich wieder starten, und ob dann das Fenster zu sehen sein soll.
+    static AGAIN: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
 /// Zugriff auf den Zustand, None wenn er gerade benutzt wird oder es ihn nicht mehr gibt.
@@ -427,6 +440,7 @@ impl Win {
             chained: false,
             minute: stats::week_minute(),
             planned: HashMap::new(),
+            look_at: Instant::now(),
         }
     }
 
@@ -1149,6 +1163,16 @@ const LATE: u32 = 15;
 
 /// Alle paar Sekunden, die Arbeit fällt einmal je Minute an.
 fn clock(h: HWND) {
+    let due = with(|w| {
+        let due = w.app.settings.update && Instant::now() >= w.look_at;
+        if due {
+            w.look_at = Instant::now() + LOOK_EVERY;
+        }
+        due
+    });
+    if due == Some(true) {
+        look(h);
+    }
     let now = stats::week_minute();
     if BUSY.get() || with(|w| w.minute == now) != Some(false) {
         return;
@@ -1163,6 +1187,43 @@ fn clock(h: HWND) {
     if !visible(h) {
         // Sonst speichert es erst das nächste Bild.
         wake(h);
+    }
+}
+
+/// Sucht im Hintergrund nach einer neuen Version und legt sie bereit.
+fn look(h: HWND) {
+    let free = with(|w| {
+        let free = !w.app.update.busy() && !matches!(w.app.update, Update::Ready(_));
+        if free {
+            w.app.update = Update::Search;
+        }
+        free
+    });
+    if free != Some(true) || cfg!(test) {
+        return;
+    }
+    let to = h.0 as isize;
+    let tell = move |u| {
+        *NEWS.lock().unwrap_or_else(|e| e.into_inner()) = Some(u);
+        post(hwnd(to), WM_UPDATE);
+    };
+    if std::thread::Builder::new().name("update".into()).spawn(move || update::run(tell)).is_err() {
+        with(|w| w.app.update = Update::Unknown);
+    }
+}
+
+/// Beendet LazyLoop und startet es gleich wieder, dann mit der neuen Version.
+fn restart(h: HWND) {
+    let idle = with(|w| {
+        let idle = matches!(w.app.mode, Mode::Idle);
+        if !idle {
+            w.app.say(Tone::Info, tr("Das geht erst, wenn gerade nichts läuft."));
+        }
+        idle
+    });
+    if idle == Some(true) {
+        AGAIN.set(Some(visible(h)));
+        quit(h);
     }
 }
 
@@ -1247,10 +1308,16 @@ fn run(h: HWND, c: Cmd) {
                 with(|w| w.app.export_macro(i, &p));
             }
         }
-        Cmd::ImportMacro => {
-            for p in modal(|| ask_open(h, tr("Makro importieren"), tr("LazyLoop-Makro"), "*.lazyloop", false)) {
-                with(|w| w.app.import_macro(&p));
+        Cmd::ExportAll => {
+            if let Some(dir) = modal(|| ask_folder(h, tr("Ordner für alle Makros wählen"))) {
+                with(|w| w.app.export_all(&dir));
             }
+        }
+        Cmd::Update => look(h),
+        Cmd::Restart => restart(h),
+        Cmd::ImportMacro => {
+            let list = modal(|| ask_open(h, tr("Makro importieren"), tr("LazyLoop-Makro"), "*.lazyloop", true));
+            with(|w| w.app.import_macros(&list));
         }
         Cmd::ImportPics => {
             let list = modal(|| ask_open(h, tr("Bilder importieren"), tr("PNG-Bild"), "*.png", true));
@@ -1447,6 +1514,19 @@ fn ask_open(h: HWND, title: &str, kind: &str, spec: &str, many: bool) -> Vec<Pat
     ask().unwrap_or_default()
 }
 
+fn ask_folder(h: HWND, title: &str) -> Option<PathBuf> {
+    let ask = || -> Result<IShellItem> {
+        unsafe {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetTitle(&HSTRING::from(title))?;
+            d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            d.Show(h)?;
+            d.GetResult()
+        }
+    };
+    ask().ok().and_then(|i| path_of(&i))
+}
+
 fn ask_save(h: HWND, name: &str) -> Option<PathBuf> {
     let ask = || -> Result<IShellItem> {
         unsafe {
@@ -1498,10 +1578,11 @@ fn tray_menu(h: HWND, x: i32, y: i32) {
     if BUSY.get() {
         return;
     }
-    let Some((idle, recording, can, name)) = with(|w| {
+    let Some((idle, recording, can, name, new)) = with(|w| {
         let m = w.app.doc.mac();
         let (idle, rec) = (matches!(w.app.mode, Mode::Idle), matches!(w.app.mode, Mode::Record { .. }));
-        (idle, rec, m.runs(), m.name.replace('&', "&&"))
+        let new = if let Update::Ready(v) = &w.app.update { Some(v.clone()) } else { None };
+        (idle, rec, m.runs(), m.name.replace('&', "&&"), new)
     }) else {
         return;
     };
@@ -1517,6 +1598,9 @@ fn tray_menu(h: HWND, x: i32, y: i32) {
         add(2, on(!recording && (can || !idle)), &play);
         add(3, on(idle || recording), record);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        if let Some(v) = &new {
+            add(5, on(idle), &tf!("Auf {} aktualisieren", v));
+        }
         add(4, MF_STRING, tr("Beenden"));
         let _ = SetMenuDefaultItem(menu, 1, 0);
         // Ohne Vordergrund ginge das Menü bei einem Klick daneben nicht zu.
@@ -1532,6 +1616,7 @@ fn tray_menu(h: HWND, x: i32, y: i32) {
         2 => toggle_play(h, None),
         3 => toggle_record(h),
         4 => quit(h),
+        5 => restart(h),
         _ => {}
     }
 }
@@ -1758,6 +1843,18 @@ fn handle(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             refresh(h);
             done
         }
+        WM_UPDATE => {
+            if let Some(u) = NEWS.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                with(|w| {
+                    if matches!(u, Update::Failed(_)) {
+                        w.look_at = Instant::now() + LOOK_AGAIN;
+                    }
+                    w.app.updated(u);
+                });
+            }
+            refresh(h);
+            done
+        }
         WM_TRAY => {
             match lp.0 as u32 & 0xFFFF {
                 WM_CONTEXTMENU => tray_menu(h, low(wp.0 as isize), high(wp.0 as isize)),
@@ -1949,6 +2046,7 @@ fn start(o: Order) -> Result<()> {
         WIN.with(|w| *w.borrow_mut() = Some(win));
         with(|w| w.app.autostart = autostart());
         SetTimer(h, T_CLOCK, 15_000, None);
+        std::thread::spawn(update::tidy);
         if let Ok(s) = Shadow::new() {
             SHADOW.with(|w| *w.borrow_mut() = Some(s));
         }
@@ -1980,17 +2078,26 @@ fn start(o: Order) -> Result<()> {
 
 fn main() {
     let order = Order::parse(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()));
-    unsafe {
+    let only = unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         lang::set(None);
         // Bleibt bis zum Ende offen, Windows gibt ihn mit dem Prozess frei.
-        let only = CreateMutexW(None, false, w!("LazyLoop-Instanz"));
-        if GetLastError() == ERROR_ALREADY_EXISTS || only.is_err() {
-            return hand_over(&order);
+        match CreateMutexW(None, false, w!("LazyLoop-Instanz")) {
+            Ok(m) if GetLastError() != ERROR_ALREADY_EXISTS => m,
+            _ => return hand_over(&order),
         }
-    }
+    };
     if let Err(e) = start(order) {
         message(HWND::default(), &tf!("LazyLoop konnte nicht starten: {}", e.message()));
+    }
+    if let Some(shown) = AGAIN.take() {
+        // Erst den Platz räumen, sonst hielte sich die neue Instanz für die zweite.
+        unsafe {
+            let _ = CloseHandle(only);
+        }
+        if !update::relaunch(&[if shown { "--show" } else { "--tray" }]) {
+            message(HWND::default(), tr("Der Neustart hat nicht geklappt. Starte LazyLoop bitte selbst wieder."));
+        }
     }
 }
 
@@ -2032,6 +2139,49 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         false
+    }
+
+    #[test]
+    fn new_version_waits_for_a_quiet_moment() {
+        let dir = std::env::temp_dir().join(format!("lazyloop-neustart-{}", new_id()));
+        let h = create(&RECT { left: 0, top: 0, right: 1000, bottom: 660 }).unwrap();
+        let store = Store::at(&dir);
+        let mut long = Macro::new("Lange");
+        long.tracks[0].steps = vec![Step::new(Action::Wait { ms: 60_000, random_ms: 0 }, 0)];
+        store.save(&long).unwrap();
+        store.save_settings(&Settings { pause_on_user: false, corner_stop: false, ..Settings::default() }).unwrap();
+        let home = rect(h);
+        WIN.with(|w| *w.borrow_mut() = Some(Win::new(h, store, home)));
+        let update = || with(|w| w.app.update.clone()).unwrap();
+
+        // Ausgeschaltet sucht es nie von allein, eingeschaltet gleich beim ersten Mal und dann erst später wieder.
+        with(|w| w.app.settings.update = false);
+        clock(h);
+        assert_eq!(update(), Update::Unknown);
+        with(|w| w.app.settings.update = true);
+        clock(h);
+        assert_eq!(update(), Update::Search);
+        assert!(with(|w| w.look_at > Instant::now() + LOOK_AGAIN).unwrap());
+        let news = |u: Update| {
+            *NEWS.lock().unwrap() = Some(u);
+            unsafe { SendMessageW(h, WM_UPDATE, WPARAM(0), LPARAM(0)) };
+        };
+        news(Update::Failed("Keine Verbindung.".into()));
+        assert!(with(|w| w.look_at <= Instant::now() + LOOK_AGAIN).unwrap());
+
+        toggle_play(h, Some(long.id.clone()));
+        news(Update::Ready("9.0.0".into()));
+        assert!(with(|w| w.app.toast.is_none()).unwrap(), "stört beim Abspielen");
+        run(h, Cmd::Update);
+        assert_eq!(update(), Update::Ready("9.0.0".into()));
+        run(h, Cmd::Restart);
+        assert!(with(|w| matches!(w.app.mode, Mode::Play(_))).unwrap() && AGAIN.get().is_none());
+        toggle_play(h, None);
+        assert!(pump(|| with(|w| matches!(w.app.mode, Mode::Idle)).unwrap()));
+        run(h, Cmd::Restart);
+        assert_eq!(AGAIN.take(), Some(false));
+        assert!(WIN.with(|w| w.borrow().is_none()) && !unsafe { IsWindow(h) }.as_bool());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Ganzer Durchlauf mit einem Fenster, das nie sichtbar wird, und Makros, die nur warten.
@@ -2077,7 +2227,7 @@ mod tests {
         assert_eq!(rect(h), home);
 
         // Zweite Instanz: importieren und starten, dann ein anderes Makro per Taste dazwischen
-        let o = Order { import: vec![file], start: Some("Lange".into()), quiet: false };
+        let o = Order { import: vec![file], start: Some("Lange".into()), ..Order::default() };
         let data = o.encode();
         let d = COPYDATASTRUCT { dwData: ORDER, cbData: data.len() as u32, lpData: data.as_ptr() as *mut c_void };
         assert_eq!(unsafe { SendMessageW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize)) }, LRESULT(1));

@@ -33,6 +33,7 @@ Tú te relajas y LazyLoop repite. Es un solo exe de unos 2,5 MB, escrito en Rust
 | **Avisar a tu teléfono** | Discord o ntfy te avisa cuando una macro termina, se atasca o pierde su ventana, con una imagen de la ventana si quieres. |
 | **Dejarte sitio** | En cuanto usas el ratón o el teclado, la macro se pausa. Continúa tras unos segundos de calma. |
 | **Guardar tus configs** | Guarda macros terminadas con sus imágenes en la pestaña Configs, vuelve a cargarlas con un clic y compártelas como archivo. |
+| **Estar al día** | Las nuevas versiones se descargan de GitHub, se comprueban con su SHA-256 y se usan desde el próximo inicio. Puedes desactivarlo. |
 
 ## Más de cerca
 
@@ -78,9 +79,9 @@ Las teclas se cambian en los ajustes, igual que el idioma: inglés, alemán, fra
 
 ## Tus datos
 
-Macros, imágenes, ajustes, estadísticas y registro se guardan en `%APPDATA%\LazyLoop`. Si junto al exe hay una carpeta `daten`, LazyLoop usa esa y así es portátil. Nada sale de tu PC, salvo los mensajes que tú configures.
+Macros, imágenes, ajustes, estadísticas y registro se guardan en `%APPDATA%\LazyLoop`. Si junto al exe hay una carpeta `daten`, LazyLoop usa esa y así es portátil. LazyLoop solo se conecta a Internet para preguntar a GitHub si hay una nueva versión, algo que puedes desactivar en los ajustes, y para enviar los mensajes que tú configures.
 
-Exporta una macro con sus imágenes como archivo `.lazyloop` para compartirla. Así se inicia una directamente:
+*Exportar* guarda una macro con sus imágenes como archivo `.lazyloop`, o todas tus macros a la vez. Un horario llega desactivado, para que nada empiece por sorpresa. Así se inicia una macro directamente:
 
 ```powershell
 LazyLoop.exe --import "Mi macro.lazyloop" --start "Mi macro"
